@@ -975,6 +975,20 @@ canvas {
       the DAG is misspecified.
     </div>
     <div id="implList"><div class="empty-note" style="font-family:'DM Mono',monospace;font-size:.75rem;padding:.3rem;">At least 3 nodes required.</div></div>
+
+    <button class="part-b-toggle" id="implCodeToggle" type="button" style="margin:.6rem 0 .3rem;font-size:.75rem;border-color:var(--a6);color:var(--a6);">
+      <span class="toggle-arrow" id="implCodeArrow">▶</span>
+      R code: test all implications (frequentist, glmmTMB)
+    </button>
+    <div class="part-b-content" id="implCodeContent">
+      <div class="code-block-wrap">
+        <div class="code-block-header">
+          <span class="code-block-label">Implication tests (glmmTMB)</span>
+          <button class="btn" id="copyImplCode" style="font-size:.7rem;">Copy</button>
+        </div>
+        <pre class="code-area" id="implCodeArea"></pre>
+      </div>
+    </div>
   </div>
 
   <!-- PART B: QUANTIFIZIERUNG -->
@@ -1465,6 +1479,65 @@ function renderTestableImplications() {
   });
 
   list.innerHTML = html;
+}
+
+// Frequentist test of all testable implications as R code. Each statement A ⊥⊥ B | Z is tested as the
+// regression  B ~ A + Z  (glmmTMB, family matching B): the coefficient of A must be ≈ 0. The response is
+// the node later in topological order (with Z = {} the Wald test of A equals a correlation test).
+// Multiple tests are corrected with Holm.
+function generateImplicationTestCode() {
+  const imps = findTestableImplications();
+  const lines = [
+    '# Golem Builder — testing the testable implications (frequentist)',
+    '# Each statement A _||_ B | Z is tested as the regression  B ~ A + Z  with glmmTMB:',
+    '# the coefficient of A (Wald test) should be ≈ 0. Without Z this equals a correlation test.',
+    '# Requirement: "dat" is your data frame with one column per (non-latent) variable.',
+    '# Note: a non-significant result is no proof of independence (power!), and the tests only',
+    '# capture linear/GLM associations — nonlinearities go undetected.',
+    'library(glmmTMB)',
+    ''
+  ];
+  if (imps.length === 0) {
+    lines.push('# No testable implications — all variables are d-connected.');
+    return lines.join('\n');
+  }
+  const order = topoSort();
+  const q = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  lines.push('implications <- list(');
+  imps.forEach((imp, i) => {
+    let a = imp.A, b = imp.B;
+    if (order.indexOf(a) > order.indexOf(b)) { const t = a; a = b; b = t; } // b = later node = response
+    const zStr = imp.Z.length ? 'c(' + imp.Z.map(id => q(getNodeName(id))).join(', ') + ')' : 'character(0)';
+    lines.push(`  list(y = ${q(getNodeName(b))}, x = ${q(getNodeName(a))}, z = ${zStr}, family = ${nodeGlmmFamily(b)})${i < imps.length - 1 ? ',' : ''}`);
+  });
+  lines.push(
+    ')',
+    '',
+    'run_test <- function(t) {',
+    '  f <- reformulate(c(t$x, t$z), response = t$y)',
+    '  fit <- tryCatch(glmmTMB(f, data = dat, family = t$family), error = function(e) NULL)',
+    '  cf <- if (!is.null(fit)) coef(summary(fit))$cond else NULL',
+    '  ok <- !is.null(cf) && t$x %in% rownames(cf)',
+    '  data.frame(',
+    '    statement = paste0(t$x, " _||_ ", t$y, if (length(t$z)) paste0(" | ", paste(t$z, collapse = ", ")) else ""),',
+    '    estimate  = if (ok) cf[t$x, "Estimate"]   else NA_real_,',
+    '    SE        = if (ok) cf[t$x, "Std. Error"] else NA_real_,',
+    '    p         = if (ok) cf[t$x, "Pr(>|z|)"]   else NA_real_',
+    '  )',
+    '}',
+    '',
+    'results <- do.call(rbind, lapply(implications, run_test))',
+    'results$p_holm <- p.adjust(results$p, method = "holm")  # correct for multiple tests',
+    'results$violated <- results$p_holm < 0.05               # TRUE = hint that the DAG does not fit',
+    'print(results, digits = 3, row.names = FALSE)'
+  );
+  return lines.join('\n');
+}
+
+function refreshImplCode() {
+  if (document.getElementById('implCodeContent').classList.contains('open')) {
+    document.getElementById('implCodeArea').innerHTML = highlightR(generateImplicationTestCode());
+  }
 }
 
 // A mediator is simply a node that sits on a genuine directed path from X to Y: X can
@@ -2590,6 +2663,7 @@ function runAnalysis() {
   // Refresh implications panel if open
   if (document.getElementById('implContent').classList.contains('open')) {
     renderTestableImplications();
+    refreshImplCode();
   }
 
   renderAdjCheck();
@@ -4804,6 +4878,14 @@ document.getElementById('implToggle').addEventListener('click', () => {
   const open = content.classList.toggle('open');
   arrow.classList.toggle('open', open);
   if (open) renderTestableImplications();
+});
+document.getElementById('implCodeToggle').addEventListener('click', () => {
+  const open = document.getElementById('implCodeContent').classList.toggle('open');
+  document.getElementById('implCodeArrow').classList.toggle('open', open);
+  refreshImplCode();
+});
+document.getElementById('copyImplCode').addEventListener('click', e => {
+  copyToClipboard(document.getElementById('implCodeArea').textContent, e.currentTarget);
 });
 
 document.getElementById('partBToggle').addEventListener('click', () => {
