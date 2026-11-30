@@ -947,6 +947,15 @@ canvas {
         to measure in practice.
       </div>
       <ul class="analysis-list" id="altAdjSetsList"></ul>
+      <details id="allAdjDetails" style="display:none;margin-top:.5rem;">
+        <summary id="allAdjSummary" style="cursor:pointer;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a6);"></summary>
+        <div id="allAdjHint" style="font-family:'DM Mono',monospace;font-size:.72rem;color:var(--ink3);margin:.4rem 0;line-height:1.5;">
+          The minimal sets above are the <em>smallest</em> valid ones. Adding variables from “CAN control” to a valid set
+          keeps it valid. Variables that only affect the outcome (e.g. insecticide) can make the estimate more precise;
+          variables that only affect the exposure tend to reduce precision.
+        </div>
+        <ul class="analysis-list" id="allAdjList"></ul>
+      </details>
     </div>
     <div id="adjCheckWrap" style="margin-top:.8rem;padding:.6rem .8rem;background:var(--bg);border:1px solid var(--border);border-left:3px solid var(--a6);border-radius:4px;">
       <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:.4rem;">
@@ -1355,7 +1364,7 @@ function findAdjustmentSets() {
     return false;
   });
 
-  return { allPaths, backdoorPaths, minimal, descX, candidates, latentIds, unblockableLatentPaths };
+  return { allPaths, backdoorPaths, minimal, valid, descX, candidates, latentIds, unblockableLatentPaths };
 }
 
 // Adjustierungssets für den DIREKTEN Effekt X → Y (Pearl 2009): Z darf keinen Nachfahren von Y enthalten und muss
@@ -1377,7 +1386,7 @@ function findDirectAdjustmentSets() {
       if (paths.every(p => !isPathActive(p, Z))) valid.push(Z);
     }
     const minimal = valid.filter(Z => !valid.some(Z2 => Z2.length < Z.length && Z2.every(v => Z.includes(v))));
-    return { minimal, candidates };
+    return { minimal, valid, candidates };
   } finally { state.edges = saved; }
 }
 
@@ -2622,6 +2631,25 @@ function runAnalysis() {
       `<li>${i === 0 ? '★' : '○'} {${set.length > 0 ? set.map(id => escHtml(getNodeName(id))).join(', ') : '∅'}}${i === 0 && altSets.length > 1 ? ' <span style="color:var(--ink3);font-size:.72rem;">(shown above)</span>' : ''}</li>`
     ).join('');
 
+  // ALL valid sets (not just the minimal ones): any valid set plus harmless extra variables stays valid.
+  {
+    const allValid = (useDirect ? directRes.valid : result.valid) || [];
+    const det = document.getElementById('allAdjDetails');
+    const extra = allValid.length - altSets.length;
+    if (extra > 0 && altSets.length > 0 && !(altSets.length === 1 && altSets[0].length === 0 && allValid.length === 1)) {
+      const minKeys = new Set(altSets.map(s => [...s].sort().join('|')));
+      const sorted = allValid.slice().sort((a, b) => a.length - b.length);
+      const LIMIT = 64;
+      det.style.display = '';
+      document.getElementById('allAdjSummary').textContent = `Show all valid sets (${allValid.length} in total, ${extra} of them non-minimal)`;
+      document.getElementById('allAdjList').innerHTML = sorted.slice(0, LIMIT).map(set =>
+        `<li>${minKeys.has([...set].sort().join('|')) ? '★' : '○'} {${set.length ? set.map(id => escHtml(getNodeName(id))).join(', ') : '∅'}}</li>`
+      ).join('') + (sorted.length > LIMIT ? `<li><span class="empty-note">… and ${sorted.length - LIMIT} more (larger) sets</span></li>` : '');
+    } else {
+      det.style.display = 'none';
+    }
+  }
+
   // All paths
   const pathsList = document.getElementById('allPathsList');
   if (allPaths.length === 0) {
@@ -2786,8 +2814,17 @@ function renderAdjCheck() {
     return;
   }
   state.checkOpenEdges = r.openEdges;
-  const head = (r.valid ? '✓ Valid adjustment set for the {E} effect of {X} on {Y}.' : '✗ Not a valid adjustment set for the {E} effect of {X} on {Y}.').replace('{E}', E).replace('{X}', xN).replace('{Y}', yN);
+  const head = (r.valid ? '✓ Valid adjustment set for the {E} effect of {X} on {Y}.' : '✗ This set is not sufficient yet for the {E} effect of {X} on {Y}.').replace('{E}', E).replace('{X}', xN).replace('{Y}', yN);
   html += '<div class="' + (r.valid ? 'msg-ok' : 'msg-warn') + '" style="margin-bottom:.4rem;">' + head + '</div>';
+  if (!r.valid && r.violations.length === 0) {
+    // Nothing forbidden selected, but not all paths blocked yet → say what is missing (smallest valid extension of the set)
+    const pool = ((eff === 'direct' ? state.directResult?.valid : state.analysisResult?.valid) || []).filter(S => Z.every(z => S.includes(z)));
+    if (pool.length) {
+      const best = pool.reduce((a, b) => (b.length < a.length ? b : a));
+      const missing = best.filter(id => !Z.includes(id));
+      html += '<div style="margin-bottom:.4rem;">The selected variables do no harm but do not block all paths yet. At least this is missing: <strong style="color:var(--ink);">{' + missing.map(id => escHtml(getNodeName(id))).join(', ') + '}</strong>.</div>';
+    }
+  }
   if (r.valid) {
     if (Z.length > 0) {
       html += '<div>' + (r.smaller
