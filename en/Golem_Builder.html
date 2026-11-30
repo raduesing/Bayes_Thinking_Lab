@@ -2615,7 +2615,7 @@ function runAnalysis() {
   }
   if (frontDoorMediators.length > 0) {
     const fdTypeLabel = fdTopology === 'serial' ? 'Serial mediation' : 'Parallel mediation';
-    summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment possible</div>`;
+    summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment possible${minimal.length > 0 ? ' (not needed here: backdoor adjustment suffices)' : ''}</div>`;
   }
   if (result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0) {
     const latentNames = [...result.latentIds].map(id=>escHtml(getNodeName(id))).join(', ');
@@ -2624,6 +2624,10 @@ function runAnalysis() {
       ? ` Conditioning on observable variables {${candidateNames.join(', ')}} blocks manifest backdoor paths, but leaves the path via [${latentNames}] open — no valid adjustment set exists.`
       : '';
     summaryHtml += `<div class="msg-warn">⚠ Not identifiable: Latent confounder [${latentNames}] creates an unblockable backdoor path.${candidateStr} For identification needed: RCT, instrumental variable, or Front Door Criterion.</div>`;
+  }
+  // Always name the valid adjustment set first — even when instrument/front-door hints follow (they used to displace it).
+  if (summaryHtml && minimal.length > 0 && !(effectType === 'direct' && !useDirect)) {
+    summaryHtml = `<div class="msg-ok">Valid adjustment set: {${(useDirect ? directRes.minimal[0] : minimal[0]).map(id=>getNodeName(id)).join(', ')||'∅'}}</div>` + summaryHtml;
   }
   if (!summaryHtml) {
     if (minimal.length === 0 && result.backdoorPaths.length === 0) {
@@ -2794,9 +2798,19 @@ function runAnalysis() {
   }
   if (frontDoorMediators.length > 0) {
     const xName = escHtml(getNodeName(X)), yName = escHtml(getNodeName(Y));
+    const fdTypeLabel = fdTopology === 'serial' ? 'Serial mediation' : 'Parallel mediation';
+    const fdMedStr = frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ');
+    const fdEffectStr = fdTopology === 'serial'
+      ? frontDoorMediators.map((id,i,a)=>{
+          const prev = i===0?xName:escHtml(getNodeName(a[i-1]));
+          return `β_${prev}${escHtml(getNodeName(id))}`;
+        }).concat([`β_${escHtml(getNodeName(frontDoorMediators[frontDoorMediators.length-1]))}${yName}`]).join(' × ')
+      : frontDoorMediators.map(id=>`β_${xName}${escHtml(getNodeName(id))} × β_${escHtml(getNodeName(id))}${yName}`).join(' + ');
     specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a4);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a4);">
-      <strong>Front Door Mediator:</strong> ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} satisfies the Front Door Criterion.
-      Causal effect ${xName}→${yName} via β_XM × β_MY identifiable without measuring U.
+      <strong>Front Door (${fdTypeLabel}):</strong> {${fdMedStr}} satisfies the Front Door Criterion.<br>
+      Causal effect ${xName}→${yName}: ${fdEffectStr} — ${minimal.length > 0
+        ? 'here also identifiable via backdoor adjustment (see adjustment set above); Front Door is an alternative identification that mainly becomes necessary with an unobserved confounder U.'
+        : 'identifiable without measuring U.'}
     </div>`;
   }
   if (specialHtml) {

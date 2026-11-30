@@ -2611,7 +2611,7 @@ function runAnalysis() {
   }
   if (frontDoorMediators.length > 0) {
     const fdTypeLabel = fdTopology === 'serial' ? 'Serielle Mediation' : 'Parallele Mediation';
-    summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment möglich</div>`;
+    summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment möglich${minimal.length > 0 ? ' (hier nicht nötig: Backdoor-Adjustierung genügt)' : ''}</div>`;
   }
   if (result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0) {
     const latentNames = [...result.latentIds].map(id=>escHtml(getNodeName(id))).join(', ');
@@ -2620,6 +2620,10 @@ function runAnalysis() {
       ? ` Konditionierung auf beobachtbare Variablen {${candidateNames.join(', ')}} schließt manifeste Backdoor-Pfade, lässt aber den Pfad über [${latentNames}] offen — kein valides Adjustment-Set existiert.`
       : '';
     summaryHtml += `<div class="msg-warn">⚠ Nicht identifizierbar: Latenter Confounder [${latentNames}] erzeugt einen nicht-blockierbaren Backdoor-Pfad.${candidateStr} Für Identification nötig: RCT, Instrumentalvariable oder Front Door Criterion.</div>`;
+  }
+  // Das valide Adjustierungsset immer zuerst nennen — auch wenn Instrument-/Front-Door-Hinweise folgen (sie verdrängten es bisher).
+  if (summaryHtml && minimal.length > 0 && !(effectType === 'direct' && !useDirect)) {
+    summaryHtml = `<div class="msg-ok">Valides Adjustierungsset: {${(useDirect ? directRes.minimal[0] : minimal[0]).map(id=>getNodeName(id)).join(', ')||'∅'}}</div>` + summaryHtml;
   }
   if (!summaryHtml) {
     if (minimal.length === 0 && result.backdoorPaths.length === 0) {
@@ -2800,7 +2804,9 @@ function runAnalysis() {
       : frontDoorMediators.map(id=>`β_${xName}${escHtml(getNodeName(id))} × β_${escHtml(getNodeName(id))}${yName}`).join(' + ');
     specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a4);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a4);">
       <strong>Front Door (${fdTypeLabel}):</strong> {${fdMedStr}} erfüllt Front Door Kriterium.<br>
-      Kausaler Effekt ${xName}→${yName}: ${fdEffectStr} — identifizierbar ohne U zu messen.
+      Kausaler Effekt ${xName}→${yName}: ${fdEffectStr} — ${minimal.length > 0
+        ? 'hier auch per Backdoor-Adjustierung identifizierbar (siehe Adjustierungsset oben); Front Door ist eine alternative Identifikation, die vor allem bei einem unbeobachteten Confounder U nötig wird.'
+        : 'identifizierbar ohne U zu messen.'}
     </div>`;
   }
   if (specialHtml) {
