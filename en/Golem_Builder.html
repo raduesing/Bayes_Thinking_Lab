@@ -1787,6 +1787,41 @@ function detectFrontDoor() {
   return { mediators: topologicalSort(validCandidates), topology };
 }
 
+// Front-door sets (Pearl 2009, Def. 3.3.3) at SET level — DISPLAY ONLY, no R code is generated from them.
+// Z satisfies the criterion if (i) Z intercepts all directed paths X→Y, (ii) there is no open backdoor path X→Z
+// (X ⊥ Z in the graph without edges out of X) and (iii) Z ⊥ Y | X in the graph without edges out of Z. The latter is more
+// lenient than the per-node check in detectFrontDoor(): paths running through the outgoing edges of *other* set members
+// (e.g. M1 ← U → M2 → Y for jointly confounded mediators) do not count there. Candidates: all observed nodes without an open backdoor path from X (Z may also contain non-mediators that merely cut
+// paths running through other members).
+// Returns inclusion-minimal valid sets (arrays of node ids). Verified against dseparated() (R) in tests/golem_builder.
+function findFrontDoorSets() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return [];
+  const causalPaths = findAllPaths(X, Y).filter(isFullyDirectedPath);
+  if (causalPaths.length === 0) return [];
+  const saved = state.edges;
+  try {
+    state.edges = saved.filter(e => e.from !== X);                        // (ii) holds per member (empty conditioning set)
+    const cand = state.nodes.filter(n => !n.latent && n.id !== X && n.id !== Y && dSeparated(X, n.id, [])).map(n => n.id);
+    if (cand.length === 0 || cand.length > 12) return [];                  // upper bound: 2^12 subsets
+    const valid = [];
+    for (let mask = 1; mask < (1 << cand.length); mask++) {
+      const Z = cand.filter((_, i) => mask & (1 << i));
+      state.edges = saved;
+      if (!causalPaths.every(p => p.slice(1, -1).some(v => Z.includes(v)))) continue;   // (i)
+      state.edges = saved.filter(e => !Z.includes(e.from));
+      if (Z.every(z => dSeparated(z, Y, [X]))) valid.push(Z);               // (iii)
+    }
+    return valid.filter(Z => !valid.some(Z2 => Z2.length < Z.length && Z2.every(v => Z.includes(v))));
+  } finally { state.edges = saved; }
+}
+
+// Shown only when detectFrontDoor() (which drives the code) finds nothing — otherwise its own display covers the case.
+function frontDoorSetsToShow() {
+  if (!state.exposure || !state.outcome) return [];
+  return detectFrontDoor().mediators.length > 0 ? [] : findFrontDoorSets();
+}
+
 function getEffectType() {
   const el = document.querySelector('input[name="effectType"]:checked');
   return el ? el.value : 'total';
@@ -2605,6 +2640,7 @@ function runAnalysis() {
   // IV / Front Door detection
   const instruments = detectInstruments();
   const { mediators: frontDoorMediators, topology: fdTopology } = detectFrontDoor();
+  const fdSets = frontDoorSetsToShow();
 
   // Update sidebar analysis summary
   document.getElementById('sidebarAnalysisWrap').style.display = 'block';
@@ -2619,6 +2655,9 @@ function runAnalysis() {
   if (frontDoorMediators.length > 0) {
     const fdTypeLabel = fdTopology === 'serial' ? 'Serial mediation' : 'Parallel mediation';
     summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment possible${minimal.length > 0 ? ' (not needed here: backdoor adjustment suffices)' : ''}</div>`;
+  }
+  if (fdSets.length > 0) {
+    summaryHtml += `<div class="msg-ok">Front door (display only): ${fdSets.map(Z => '{' + Z.map(id=>escHtml(getNodeName(id))).join(', ') + '}').join(' · ')} satisfies the front-door criterion${minimal.length > 0 ? ' (not needed here: backdoor adjustment suffices)' : ''} — the tool generates no R code for this structure</div>`;
   }
   if (result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0) {
     const latentNames = [...result.latentIds].map(id=>escHtml(getNodeName(id))).join(', ');
@@ -2814,6 +2853,17 @@ function runAnalysis() {
       Causal effect ${xName}→${yName}: ${fdEffectStr} — ${minimal.length > 0
         ? 'here also identifiable via backdoor adjustment (see adjustment set above); Front Door is an alternative identification that mainly becomes necessary with an unobserved confounder U.'
         : 'identifiable without measuring U.'}
+    </div>`;
+  }
+  if (fdSets.length > 0) {
+    const xName = escHtml(getNodeName(X)), yName = escHtml(getNodeName(Y));
+    specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a4);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a4);line-height:1.6;">
+      <strong>Front door (display only):</strong><br>
+      ${fdSets.map(Z => '{' + Z.map(id=>escHtml(getNodeName(id))).join(', ') + '}').join('<br>')}<br>
+      <span style="color:var(--ink3);">This mediator set satisfies the front-door criterion (Pearl 2009) for ${xName}→${yName}: it intercepts all directed paths,
+      ${xName} has no open backdoor path to it, and all backdoor paths from it to ${yName} are blocked by ${xName}. The effect is therefore
+      identified without measuring a latent confounder. Because the mediators here influence each other or are jointly confounded,
+      the tool generates no estimator code for it (the generated R code only covers serial and parallel mediators without links between them).</span>
     </div>`;
   }
   if (specialHtml) {

@@ -42,7 +42,7 @@ Code über `--dump-dom` aus.
 
 ## Bekannte, bewusst nicht als Fehler gewertete Punkte
 
-- Front-Door-Erkennung ist konservativ (siehe Info-Zeile im Test).
+- `detectFrontDoor()` (steuert den Code) ist konservativ (siehe Info-Zeile im Test); `findFrontDoorSets()` (nur Anzeige) deckt dagegen alle Pearl-Mengen ab und wird exakt gegen das Orakel geprüft.
 - Effekt-Sollwerte (Pfadprodukt) werden nur für lineare Normal-Ketten bzw. direkte Kanten geprüft; sonst steht der
   Fall unter „Nicht gegen einen Sollwert geprüft".
 - Wird im Beispiel „Front Door" der *direkte* Effekt gewählt, liefert der Code den Front-Door-Gesamteffekt
