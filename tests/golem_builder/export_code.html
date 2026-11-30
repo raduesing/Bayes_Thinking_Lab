@@ -1,0 +1,67 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Golem Builder — Code-Export-Harness (nur für tests/golem_builder)</title>
+<!--
+  Lädt ../../Golem_Builder.html in einem iframe, lädt jedes Beispiel (total + direkter Effekt) und sammelt den
+  generierten R-Code. Das Ergebnis steht als JSON in <pre id="out">; run_export_tests.R holt es mit
+  `chrome --headless --dump-dom` ab. Parameter per URL: ?n=<Stichprobe>&seed=<seed>
+-->
+<pre id="out">PENDING</pre>
+<iframe id="f" style="width:1400px;height:900px"></iframe>
+<script>
+const q = new URLSearchParams(location.search);
+const N = q.get('n') || '5000', SEED = q.get('seed') || '42';
+const EXAMPLES = ['confounder','collider','mediation','mediation_confounder','serial_mediation','parallel_mediation','iv','frontdoor','mosquito'];
+// Varianten mit anderen Verteilungen (Zusatzfälle zu den 9 Standardbeispielen): wie ein Nutzer, der im Tool
+// unter "Beziehungen quantifizieren" die Verteilung eines Knotens ändert. edgeTruth: erwarteter Koeffizient von X im
+// glmmTMB-Modell (Linkskala) = Kantenkoeffizient X->Y (gilt, wenn alle weiteren Eltern von Y im Modell adjustiert sind).
+const VARIANTS = [
+  { example: 'confounder', dists: { X: 'Bernoulli' }, edgeTruth: true },
+  { example: 'confounder', dists: { X: 'Bernoulli', Y: 'Poisson' }, edgeTruth: true },
+  { example: 'confounder', dists: { X: 'Bernoulli', Y: 'Bernoulli' }, edgeTruth: true },
+  { example: 'confounder', dists: { Y: 'Gamma' }, edgeTruth: true },
+  { example: 'confounder', dists: { Z: 'Poisson', X: 'Bernoulli' }, edgeTruth: true },
+  { example: 'mediation_confounder', dists: { X: 'Bernoulli' } },
+  { example: 'serial_mediation', dists: { X: 'Bernoulli' } },
+  { example: 'iv', dists: { X: 'Bernoulli' } },
+  { example: 'frontdoor', dists: { X: 'Bernoulli' } },
+];
+const f = document.getElementById('f'), out = document.getElementById('out');
+const HTML = q.get('html') === 'en' ? '../../en/Golem_Builder.html' : '../../Golem_Builder.html';   // ?html=en testet die EN-Version
+f.addEventListener('load', () => setTimeout(() => {
+  const w = f.contentWindow, d = w.document, res = [], errors = [];
+  const setEffect = t => { d.getElementById(t === 'direct' ? 'effectDirect' : 'effectTotal').checked = true;
+                           d.getElementById(t === 'direct' ? 'effectDirect' : 'effectTotal').dispatchEvent(new w.Event('change', {bubbles:true})); };
+  const jobs = [...EXAMPLES.map(ex => ({ example: ex, dists: {} })), ...VARIANTS];
+  const setDist = (S, name, dist) => {
+    const node = S.nodes.find(n => n.name === name); if (!node) throw new Error('Knoten fehlt: ' + name);
+    const rootSel = d.querySelector(`[data-root-dist="${node.id}"]`);
+    if (rootSel) { rootSel.value = dist; w.updateRootDist(rootSel, node.id); return; }
+    const sel = d.querySelector(`[data-nonroot-dist="${node.id}"]`);
+    if (!sel) throw new Error('Kein Verteilungs-Select für ' + name);
+    sel.value = dist; sel.dispatchEvent(new w.Event('change', { bubbles: true }));
+  };
+  for (const job of jobs) for (const eff of ['total', 'direct']) {
+    const ex = job.example;
+    try {
+      d.getElementById('exampleSelect').value = ex;
+      setEffect('total');
+      w.loadExample();
+      for (const [nmx, dist] of Object.entries(job.dists)) setDist(w.eval('state'), nmx, dist);
+      d.getElementById('simN').value = N; d.getElementById('simSeed').value = SEED;
+      setEffect(eff);
+      if (typeof w.runAnalysis === 'function') w.runAnalysis();
+      const S = w.eval('state'), nm = id => w.getNodeName(id);
+      const coefs = {};
+      S.edges.forEach(e => { const el = d.querySelector(`[data-edge-coef="${e.id}"]`); coefs[nm(e.from) + '>' + nm(e.to)] = el ? parseFloat(el.value) : null; });
+      const rec = { example: ex, variant: Object.entries(job.dists).map(([k, v]) => k + '=' + v).join(','), edgeTruth: !!job.edgeTruth, effect: eff, X: nm(S.exposure), Y: nm(S.outcome), coefs, nodes: S.nodes.map(n => ({ name: n.name, latent: !!n.latent })), codes: {}, genErrors: {} };
+      for (const [k, fn] of Object.entries({ sim: 'generateRCode', tmb: 'generateTMBCode', brms: 'generateBrmsCode', impl: 'generateImplicationTestCode', dagitty: 'generateDagittyCode', power: 'generatePowerCode' })) {
+        try { rec.codes[k] = w[fn](); } catch (e) { rec.genErrors[k] = String(e && e.stack || e); }
+      }
+      res.push(rec);
+    } catch (e) { errors.push(ex + JSON.stringify(job.dists) + '/' + eff + ': ' + String(e && e.stack || e)); }
+  }
+  out.textContent = 'JSON_BEGIN' + btoa(unescape(encodeURIComponent(JSON.stringify({ N, SEED, results: res, errors })))) + 'JSON_END';
+}, 1500));
+f.src = HTML;
+</script>

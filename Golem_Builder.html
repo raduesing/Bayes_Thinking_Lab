@@ -1532,19 +1532,22 @@ function generateImplicationTestCode() {
     '  f <- reformulate(c(t$x, t$z), response = t$y)',
     '  fit <- tryCatch(glmmTMB(f, data = dat, family = t$family), error = function(e) NULL)',
     '  cf <- if (!is.null(fit)) coef(summary(fit))$cond else NULL',
-    '  ok <- !is.null(cf) && t$x %in% rownames(cf)',
+    '  # Koeffizientenname von x: bei Faktor-/dichotomen Variablen z. B. "X1" statt "X"',
+    '  xcol <- setdiff(colnames(model.matrix(reformulate(t$x), data = dat)), "(Intercept)")[1]',
+    '  ok <- !is.null(cf) && xcol %in% rownames(cf)',
     '  data.frame(',
     '    Aussage  = paste0(t$x, " _||_ ", t$y, if (length(t$z)) paste0(" | ", paste(t$z, collapse = ", ")) else ""),',
-    '    Schaetzer = if (ok) cf[t$x, "Estimate"]   else NA_real_,',
-    '    SE        = if (ok) cf[t$x, "Std. Error"] else NA_real_,',
-    '    p         = if (ok) cf[t$x, "Pr(>|z|)"]   else NA_real_',
+    '    Schaetzer = if (ok) cf[xcol, "Estimate"]   else NA_real_,',
+    '    SE        = if (ok) cf[xcol, "Std. Error"] else NA_real_,',
+    '    p         = if (ok) cf[xcol, "Pr(>|z|)"]   else NA_real_',
     '  )',
     '}',
     '',
     'ergebnis <- do.call(rbind, lapply(implikationen, teste))',
     'ergebnis$p_holm <- p.adjust(ergebnis$p, method = "holm")  # Mehrfachtests korrigieren',
     'ergebnis$verletzt <- ergebnis$p_holm < 0.05             # TRUE = Hinweis, dass der DAG nicht passt',
-    'print(ergebnis, digits = 3, row.names = FALSE)'
+    'print(ergebnis, digits = 3, row.names = FALSE)',
+    'if (anyNA(ergebnis$p)) warning("Für mindestens eine Aussage ließ sich das Modell nicht schätzen (p = NA): bitte family und Daten prüfen.")'
   );
   return lines.join('\n');
 }
@@ -3853,7 +3856,16 @@ function generateMediationCode() {
     mediators.slice(i + 1).some(m2 => !hasDirectedPath(m1, m2) && !hasDirectedPath(m2, m1)));
 
   const lines = [];
-  lines.push(...(backdoorUnidentifiableWarning() || []));
+  // Front Door: Backdoor-Adjustierung unmöglich (latentes U), aber das Produkt der Mediator-Pfade unten IST der
+  // Front-Door-Schätzer — der generische "konfundiert"-Hinweis wäre hier irreführend (er gilt nur für b_Y_X).
+  const fdHere = !!backdoorUnidentifiableWarning() && detectFrontDoor().mediators.length > 0;
+  if (fdHere) {
+    lines.push('# FRONT DOOR: Der Effekt X→Y ist per Backdoor-Adjustierung NICHT identifizierbar (latenter Confounder U),');
+    lines.push('# wohl aber über das Front-Door-Kriterium. Der Schätzer ist das Produkt der Pfadkoeffizienten über die');
+    lines.push('# Mediatoren (total_effect unten) — er ist trotz U unverzerrt. NICHT interpretierbar (konfundiert) sind');
+    lines.push('# dagegen der direkte Koeffizient b_Y_X und der "naive Schätzer" am Ende.');
+    lines.push('');
+  } else lines.push(...(backdoorUnidentifiableWarning() || []));
   lines.push(...latentMediatorWarningLines());
   lines.push('# MEDIATIONSANALYSE — Bayesianisches joint model (Pearl 2009 / McElreath SR 2020)');
   lines.push(`# Mediator(en): ${medNames.join(', ')}`);
@@ -3887,8 +3899,13 @@ function generateMediationCode() {
   bfNames.push(`bf_${yName}`);
   if (!hasDirectXY) {
     lines.push(`# b_${yName}_${xName} wird trotzdem mitgeschätzt, obwohl im DAG keine direkte ${xName}→${yName}-Kante`);
-    lines.push(`# eingezeichnet ist — als Plausibilitätscheck (sollte ~0 sein, wenn die Kettenannahme`);
-    lines.push(`# stimmt). Fließt unten NICHT in total_effect ein, da kein echter Pfad der Länge 1 existiert.`);
+    if (fdHere) {
+      lines.push(`# eingezeichnet ist. Wegen des latenten Confounders U ist dieser Koeffizient KONFUNDIERT (nicht ~0) — nicht`);
+      lines.push(`# interpretieren. Er dient nur dazu, den Backdoor-Pfad ${xName}←U→${yName} beim Schätzen von M→${yName} zu blockieren.`);
+    } else {
+      lines.push(`# eingezeichnet ist — als Plausibilitätscheck (sollte ~0 sein, wenn die Kettenannahme`);
+      lines.push(`# stimmt). Fließt unten NICHT in total_effect ein, da kein echter Pfad der Länge 1 existiert.`);
+    }
   }
   lines.push('');
   if (hasUnorderedMediatorPair) {
