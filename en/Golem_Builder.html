@@ -800,6 +800,7 @@ canvas {
         <option value="parallel_mediation">Parallel mediation: X→M1→Y, X→M2→Y</option>
         <option value="iv">Instrumental Variable: Z→X, X→Y, U(latent)→X, U→Y</option>
         <option value="frontdoor">Front Door: X→M→Y, U(latent)→X, U→Y</option>
+        <option value="mosquito">Mosquito net → Malaria (lecture example, ATE = −15)</option>
       </select>
       <button class="btn btn-example" id="btnExample">Load</button>
     </div>
@@ -1033,7 +1034,7 @@ canvas {
                border:1.5px solid var(--border);background:transparent;cursor:pointer;
                color:var(--ink2);transition:all .14s;letter-spacing:.03em;width:100%;
                text-align:left;display:flex;align-items:center;gap:.5rem">
-        <span>📐</span><span>Standardization mode <span style="opacity:.55">(Approach B — path coefficients)</span></span>
+        <span>📐</span><span>Standardization mode <span style="opacity:.55">(Approach B — path coefficients; standardized coefficients are simulated automatically)</span></span>
       </button>
       <div id="stdModeNote" style="display:none;font-family:'DM Mono',monospace;font-size:.72rem;
            color:var(--ink2);line-height:1.72;margin-top:.35rem;
@@ -1492,6 +1493,12 @@ function generateImplicationTestCode() {
     '# Each statement A _||_ B | Z is tested as the regression  B ~ A + Z  with glmmTMB:',
     '# the coefficient of A (Wald test) should be ≈ 0. Without Z this equals a correlation test.',
     '# Requirement: "dat" is your data frame with one column per (non-latent) variable.',
+    '#',
+    '# IMPORTANT — distributions: the glmmTMB family of each response variable (gaussian / binomial /',
+    '# poisson / Gamma) is taken from the distributions under "Step 2: quantify relationships".',
+    '# Please specify the correct distributions there (default is Normal → gaussian); this code',
+    '# updates automatically whenever they change. Check the family arguments below.',
+    '#',
     '# Note: a non-significant result is no proof of independence (power!), and the tests only',
     '# capture linear/GLM associations — nonlinearities go undetected.',
     'library(glmmTMB)',
@@ -3049,7 +3056,13 @@ function updatePartB() {
   updateRootNodeTable();
   updateNonRootSdTable();
   if (STD_MODE) applyStdMode();
+  refreshImplCode();
 }
+
+// Distribution changes (root and endogenous dropdowns) → keep the testable-implications code live
+document.getElementById('partBContent').addEventListener('change', e => {
+  if (e.target.matches('[data-root-dist],[data-nonroot-dist]')) refreshImplCode();
+});
 
 function getEdgeCoef(edgeId) {
   const input = document.querySelector(`[data-edge-coef="${edgeId}"]`);
@@ -4727,13 +4740,72 @@ function loadExample() {
     state.edges.push({ id: edgeUuid(), from: uId, to: yId });
     state.exposure = xId; state.outcome = yId;
     showToast('Front Door: M is the mediator, U confounds X and Y (latent)', 'ok');
+
+  } else if (scenario === 'mosquito') {
+    // Mosquito-net example (lecture): 8 variables, adjustment set {Income, Health, Temperature}
+    const sx = 0.72, ox = (px) => cx + (px - 826) * sx - NODE_W/2;   // positions from the lecture slide, compressed horizontally
+    const mk = (name, px, dy) => { const id = uuid(); state.nodes.push({ id, name, x: ox(px), y: cy + dy, latent: false }); return id; };
+    const suId = mk('Suitable', 527, -130), inc = mk('Income', 741, -130), te = mk('Temperature', 911, -130);
+    const hh = mk('Household', 442, 0), xId = mk('MosquitoNet', 656, 0), yId = mk('Malaria', 997, 0), ins = mk('Insecticide', 1211, 0);
+    const he = mk('Health', 826, 110);
+    [[inc, suId], [inc, xId], [inc, yId], [inc, he], [te, xId], [te, yId], [hh, suId], [hh, xId], [suId, xId],
+     [he, xId], [he, yId], [ins, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Mosquito net: Income, Health and Temperature must be controlled', 'ok');
   }
 
   renderSidebar();
   runAnalysis();
   drawCanvas();
   updatePartB();
+  if (scenario === 'mosquito') applyMosquitoParams();
   updateOverlay();
+}
+
+// Parameters of the mosquito-net example (step 2). MosquitoNet is binary and acts linearly (identity link) on Malaria
+// (risk in %) — β = −15 is therefore exactly the population ATE (no interaction term, no nonlinearity).
+// Confounding: Income/Temperature/Health affect net use AND malaria, so the naive difference differs from the ATE.
+// With these values (checked in R with n = 200,000): P(net) ≈ .47, mean malaria ≈ 50 %, ≈ 96 % of values in [35, 65],
+// naive difference ≈ −17, adjusted estimate ≈ −15.
+function applyMosquitoParams() {
+  if (STD_MODE) toggleStdMode();   // raw scale required — standardization mode would overwrite β and σ
+  const idOf = name => state.nodes.find(n => n.name === name).id;
+  const nonRoots = {
+    Suitable:    { dist: 'Bernoulli', int: -0.8 },
+    Health:      { dist: 'Normal',    int: 0, sd: 0.9 },
+    MosquitoNet: { dist: 'Bernoulli', int: -1.1 },
+    Malaria:     { dist: 'Normal',    int: 58, sd: 2 },
+  };
+  // 1) set distributions first (the 'change' event rebuilds the table → look up inputs again afterwards)
+  Object.entries(nonRoots).forEach(([name, p]) => {
+    const sel = document.querySelector(`[data-nonroot-dist="${idOf(name)}"]`);
+    if (sel) { sel.value = p.dist; sel.dispatchEvent(new Event('change', { bubbles: true })); }
+  });
+  const setVal = (selector, v) => { const el = document.querySelector(selector); if (el) el.value = v; };
+  const roots = { Income: ['Normal', 0, 1], Temperature: ['Normal', 0, 1], Household: ['Poisson', 4, 1], Insecticide: ['Bernoulli', 0.4, 1] };
+  Object.entries(roots).forEach(([name, [dist, mean, sd]]) => {
+    const id = idOf(name), sel = document.querySelector(`[data-root-dist="${id}"]`);
+    if (!sel) return;
+    sel.value = dist; updateRootDist(sel, id);
+    setVal(`[data-root-mean="${id}"]`, mean); setVal(`[data-root-sd="${id}"]`, sd);
+  });
+  Object.entries(nonRoots).forEach(([name, p]) => {
+    setVal(`[data-nonroot-intercept="${idOf(name)}"]`, p.int);
+    if (p.sd !== undefined) setVal(`[data-nonroot-sd="${idOf(name)}"]`, p.sd);
+  });
+  const coefs = {
+    'Income>Suitable': 0.8, 'Household>Suitable': 0.2,
+    'Income>Health': 0.5,
+    'Income>MosquitoNet': 0.9, 'Temperature>MosquitoNet': 0.4, 'Household>MosquitoNet': 0.1,
+    'Suitable>MosquitoNet': 1, 'Health>MosquitoNet': 0.4,
+    'MosquitoNet>Malaria': -15, 'Income>Malaria': -2, 'Temperature>Malaria': 1.5,
+    'Health>Malaria': -1, 'Insecticide>Malaria': -2,
+  };
+  state.edges.forEach(e => {
+    const v = coefs[getNodeName(e.from) + '>' + getNodeName(e.to)];
+    if (v !== undefined) setVal(`[data-edge-coef="${e.id}"]`, v);
+  });
+  refreshImplCode();
 }
 
 // ============================================================
