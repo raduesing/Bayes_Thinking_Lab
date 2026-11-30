@@ -1635,6 +1635,99 @@ function detectInstruments() {
   finally { state.edges = saved; }
 }
 
+// @@IV-BEGIN
+// CONDITIONAL instruments (Z | W) — 1:1 port of dagitty::instrumentalVariables() (dagitty-alg.js: conditionalInstruments →
+// ancestralInstrument → findMinimalSeparator → closeSeparator; van der Zander et al. 2015, "Efficiently finding conditional
+// instruments"). DISPLAY only: the generated brms/glmmTMB code still uses simple instruments exclusively (detectInstruments).
+// dagitty deliberately does not list ALL instruments but only "ancestral instruments" — exactly this selection is reproduced
+// here so that tool and dagitty show the same list. Returns: [{ z: id, W: [id, …] }].
+function conditionalInstrumentsDagitty() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return [];
+  const ids = state.nodes.map(n => n.id);
+  const latent0 = new Set(state.nodes.filter(n => n.latent).map(n => n.id));
+  const E = state.edges.map(e => [e.from, e.to]);
+  const mk = edges => { const ch = {}, pa = {}; ids.forEach(i => { ch[i] = []; pa[i] = []; }); edges.forEach(([a, b]) => { ch[a].push(b); pa[b].push(a); }); return { ch, pa }; };
+  const closure = (g, starts, dir) => { const seen = new Set(starts), st = [...starts]; while (st.length) { const v = st.pop(); g[dir][v].forEach(w => { if (!seen.has(w)) { seen.add(w); st.push(w); } }); } return seen; };
+
+  // Back-door graph: remove edges X → w when w lies on a causal path X → … → Y (w = Y or w an ancestor of Y)
+  const g0 = mk(E), descX = closure(g0, [X], 'ch'), ancY = closure(g0, [Y], 'pa');
+  const onCausal = v => descX.has(v) && ancY.has(v);
+  const intermediates = ids.filter(v => v !== X && v !== Y && onCausal(v));
+  const gs = mk(E.filter(([a, b]) => !(a === X && onCausal(b))));
+  const latentS = new Set([...latent0, ...intermediates]);   // mediators count as latent in the back-door graph (never in the separator)
+  const descYs = closure(gs, [Y], 'ch');
+
+  // dagitty: closeSeparator (visitGraph traversal). Candidates block; a candidate reached from a parent may only continue
+  // to its parents (collider/marriage rule of the moralized ancestral graph).
+  const closeSep = (sources, targets, region, candList) => {
+    const cand = new Set(candList); sources.forEach(v => cand.delete(v));
+    const tgt = new Set(targets), found = new Set();
+    const sSt = [], uSt = [...sources], cVis = new Set(), gVis = new Set();
+    while (sSt.length || uSt.length) {
+      const fromParent = sSt.length > 0;
+      const o = fromParent ? sSt.pop() : uSt.pop();
+      if (tgt.has(o)) return false;
+      const h = cand.has(o); if (h) found.add(o);
+      const visit = (other, outFromO) => {
+        if (!region.has(other)) return;
+        if (h && !(fromParent && !outFromO)) return;
+        if (outFromO) { if (!cVis.has(other)) { cVis.add(other); sSt.push(other); } }
+        else { if (!gVis.has(other)) { gVis.add(other); uSt.push(other); } }
+      };
+      gs.pa[o].forEach(p => visit(p, false));
+      gs.ch[o].forEach(c => visit(c, true));
+    }
+    return found;
+  };
+  // dagitty: findMinimalSeparator(Y, f). In dagitty the second pass effectively has NO target set (the source array of the
+  // first pass is emptied while traversing and then reused as the target) — reproduced on purpose.
+  const minSep = f => {
+    const region = closure(gs, [Y, f], 'pa');
+    const cand0 = [...region].filter(v => v !== Y && v !== f && !latentS.has(v));
+    const first = closeSep([Y], [f], region, cand0);
+    if (first === false) return false;
+    const s1 = cand0.filter(v => first.has(v));
+    const second = closeSep([f], [], region, s1);
+    return s1.filter(v => second.has(v));
+  };
+  const dConnected = (src, dst, Wset) => {
+    const anc = closure(gs, [...Wset], 'pa'), seen = new Set(), st = [[src, 'up']];
+    while (st.length) {
+      const [v, d] = st.pop(), key = v + '|' + d;
+      if (seen.has(key)) continue; seen.add(key);
+      if (v === dst && !Wset.has(v)) return true;
+      if (d === 'up' && !Wset.has(v)) { gs.pa[v].forEach(p => st.push([p, 'up'])); gs.ch[v].forEach(c => st.push([c, 'down'])); }
+      else if (d === 'down') {
+        if (!Wset.has(v)) gs.ch[v].forEach(c => st.push([c, 'down']));
+        if (anc.has(v)) gs.pa[v].forEach(p => st.push([p, 'up']));
+      }
+    }
+    return false;
+  };
+
+  const out = [];
+  ids.forEach(f => {
+    if (f === X || f === Y || latent0.has(f)) return;
+    const W = minSep(f);
+    if (W === false) return;
+    if (W.some(v => descYs.has(v))) return;
+    if (!dConnected(X, f, new Set(W))) return;
+    out.push({ z: f, W });
+  });
+  return out;
+}
+// @@IV-END
+
+// Display list: only CONDITIONAL instruments (W non-empty; simple ones live in detectInstruments()) and only causes of X.
+// dagitty additionally lists variables that are merely associated with X (e.g. descendants of X or proxies via a common
+// cause) — as an instrument for an IV estimation they would be misleading and are left out here.
+function conditionalInstrumentsToShow() {
+  const X = state.exposure;
+  if (!X || !state.outcome) return [];
+  return conditionalInstrumentsDagitty().filter(c => c.W.length > 0 && hasDirectedPath(c.z, X));
+}
+
 // Topological sort of a subset of node IDs using hasDirectedPath
 function topologicalSort(nodeIds) {
   const result = [...nodeIds];
@@ -2548,6 +2641,10 @@ function runAnalysis() {
   }
   { const latMed = getLatentMediators();
     if (latMed.length) summaryHtml += `<div class="msg-warn">⚠ Latent mediator [${latMed.map(escHtml).join(', ')}] on a causal path: unobserved, so it can be neither adjusted for nor modeled — a direct/indirect decomposition is not possible this way.</div>`; }
+  const condInstr = conditionalInstrumentsToShow();
+  if (condInstr.length > 0) {
+    summaryHtml += `<div class="msg-ok">Conditional instrument${condInstr.length > 1 ? 's' : ''} (display only): ${condInstr.map(c => escHtml(getNodeName(c.z)) + ' | ' + c.W.map(w => escHtml(getNodeName(w))).join(', ')).join(' · ')}</div>`;
+  }
   summaryEl.innerHTML = summaryHtml;
 
   // Render analysis panel
@@ -2682,6 +2779,17 @@ function runAnalysis() {
     specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a6);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a6);">
       <strong>Instrument:</strong> ${instruments.map(id=>escHtml(getNodeName(id))).join(', ')} is a valid instrument for ${xName}→${yName}.
       IV estimator (2SLS) or Bayesian joint model with rescor=TRUE recommended.
+    </div>`;
+  }
+  if (condInstr.length > 0) {
+    const xName = escHtml(getNodeName(X)), yName = escHtml(getNodeName(Y));
+    specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a6);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a6);line-height:1.6;">
+      <strong>Conditional instruments (display only):</strong><br>
+      ${condInstr.map(c => `${escHtml(getNodeName(c.z))} | ${c.W.map(w => escHtml(getNodeName(w))).join(', ')}`).join('<br>')}<br>
+      <span style="color:var(--ink3);">“Z | W” means: Z is a valid instrument for ${xName}→${yName} only if you additionally adjust for W
+      (in both stages of an IV estimation). Computed like dagitty::instrumentalVariables(); it only lists “ancestral instruments”,
+      not necessarily all valid ones. Variables that do not cause ${xName} (e.g. descendants of ${xName}) are additionally listed by dagitty —
+      they are deliberately not suggested as instruments here. The generated R code uses simple instruments only (no W).</span>
     </div>`;
   }
   if (frontDoorMediators.length > 0) {
