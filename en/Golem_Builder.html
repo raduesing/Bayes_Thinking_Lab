@@ -821,6 +821,10 @@ canvas {
         <option value="haunted">Haunted DAG: Grandparents → Children (District latent)</option>
         <option value="tworoads">Two roads: Exercise → BloodPress (Club as collider)</option>
         <option value="waffles">Backdoor waffles: WaffleHouse → Divorce (South)</option>
+        <option value="butterfly">Butterfly bias: Exercise → Mood (Health is confounder and collider)</option>
+        <option value="amplify">Bias amplification: Exercise → Fitness (do NOT control for Voucher)</option>
+        <option value="proxy">Proxy for a latent confounder: Meditation → WellBeing (Cortisol)</option>
+        <option value="badiv">Invalid instrument: Therapy → Recovery (Referral acts directly)</option>
       </select>
       <button class="btn btn-example" id="btnExample">Load</button>
       <button class="btn btn-example" id="btnDagInfo" type="button" disabled title="Load an example first" style="background:var(--a6);border-color:var(--a6);">ℹ DAG info</button>
@@ -1227,7 +1231,7 @@ canvas {
         <div class="learn-title" style="font-weight:600;font-size:.92rem;margin-bottom:.35rem;color:var(--ink);"><a class="glo-link" href="Glossar.html#gl-iv" target="_blank" title="An instrumental variable Z correlates with the treatment D (relevance), influences Y only through D (exclusion restriction), and is independent of unmeasured confounders (exogeneity)." style="color:inherit">Instrumental Variables (IV)</a></div>
         <p style="font-size:.82rem;color:var(--ink2);line-height:1.5;">An instrumental variable Z allows causal identification even when an unmeasured confounder U exists. Z must satisfy three conditions: <strong>(1) Relevance</strong>: Z→X (Z influences the exposure), <strong>(2) <a class="glo-link" href="Glossar.html#gl-ausschlussrestriktion" target="_blank" title="The exclusion restriction states that the instrument Z affects the outcome Y exclusively through the treatment T — no direct path Z → Y.">Exclusion</a></strong>: Z has no direct effect on Y other than through X, <strong>(3) Independence</strong>: Z shares no common causes with Y (Z is independent of U).</p>
         <p style="font-size:.82rem;color:var(--ink2);line-height:1.5;margin-top:.4rem;">Frequentist: Two-Stage Least Squares (2SLS) via <code>ivreg(Y ~ X | Z)</code>. Bayesian: joint model of both equations with correlated residuals — <code>rescor = TRUE</code> estimates ρ (confounding strength of U) directly as a posterior.</p>
-        <p class="learn-cite"><a class="glo-link" href="Referenzen.html#ref-angrist-pischke-2009" target="_blank" title="Angrist, J. D. & Pischke, J.-S. (2009). Mostly Harmless Econometrics. Princeton University Press.">Angrist &amp; Pischke (2009)</a>. <em>Mostly Harmless Econometrics.</em> Princeton UP. — <a class="glo-link" href="Referenzen.html#ref-mcelreath-2020" target="_blank" title="McElreath, R. (2020). Statistical Rethinking, 2nd ed., CRC Press.">McElreath (2020)</a>. <em>Statistical Rethinking</em>, Ch. 15.</p>
+        <p class="learn-cite"><a class="glo-link" href="Referenzen.html#ref-angrist-pischke-2009" target="_blank" title="Angrist, J. D. & Pischke, J.-S. (2009). Mostly Harmless Econometrics. Princeton University Press.">Angrist &amp; Pischke (2009)</a>. <em>Mostly Harmless Econometrics.</em> Princeton UP. — <a class="glo-link" href="Referenzen.html#ref-mcelreath-2020" target="_blank" title="McElreath, R. (2020). Statistical Rethinking, 2nd ed., CRC Press.">McElreath (2020)</a>. <em>Statistical Rethinking</em>, Ch. 14.3.1.</p>
       </div>
 
       <div class="learn-block" style="background:var(--paper);border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;">
@@ -1955,7 +1959,7 @@ function brmsCondIVLines(condIVs, xName, yName) {
     const zName = getNodeName(c.z), wNames = c.W.map(getNodeName), wStr = wNames.join(' + ');
     if (i > 0) lines.push('');
     lines.push(
-      `# CONDITIONAL INSTRUMENT — Bayesian joint model (McElreath SR 2020, Ch. 15)`,
+      `# CONDITIONAL INSTRUMENT — Bayesian joint model (McElreath SR 2020, Ch. 14.3.1)`,
       `# Instrument: ${zName} | ${wNames.join(', ')} — ${zName} is valid only given W, so W appears in BOTH equations.`,
       '# Both equations estimated jointly (Seemingly Unrelated Regressions); rescor = TRUE captures unobserved confounders (U).',
       `# b_${yName}_${xv} is the causal effect of ${xName} on ${yName}, correctly estimated despite U; rho = rescor__${xv}__${yName}.`,
@@ -2943,7 +2947,8 @@ function runAnalysis() {
     if (result.backdoorPaths.length === 0 && mustDirectMediators.length === 0) {
       mustEl.innerHTML = '<li><span class="empty-note">None – no backdoor path</span></li>';
     } else {
-      mustEl.innerHTML = '<li><span class="empty-note">∅ (empty set suffices)</span></li>';
+      const unidM = result.minimal.length === 0 && result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0;   // latent confounder: no set possible
+      mustEl.innerHTML = '<li><span class="empty-note">' + (unidM ? 'No valid set possible (see warning)' : '∅ (empty set suffices)') + '</span></li>';
     }
   } else {
     mustEl.innerHTML = mustConfIds.map(id =>
@@ -2981,9 +2986,12 @@ function runAnalysis() {
   if (canControlIds.length === 0) {
     canEl.innerHTML = '<li><span class="empty-note">No further variables</span></li>';
   } else {
-    canEl.innerHTML = canControlIds.map(id=>
-      `<li>~ ${escHtml(getNodeName(id))}</li>`
-    ).join('');
+    // Without a valid set (latent confounder) none of these controls removes the bias; a pure instrument even amplifies it.
+    const unid = result.minimal.length === 0 && result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0;
+    const instrSet = new Set(unid ? detectInstruments() : []);
+    canEl.innerHTML = canControlIds.map(id =>
+      `<li>~ ${escHtml(getNodeName(id))}${instrSet.has(id) ? ' <span style="color:var(--warn)">⚠ Instrument: controlling can amplify the bias</span>' : ''}</li>`
+    ).join('') + (unid ? '<li><span class="empty-note">No valid set: these controls do not remove the bias caused by the latent node.</span></li>' : '');
   }
 
   // Alternative valid adjustment sets — findAdjustmentSets() already computes every MINIMAL
@@ -4295,7 +4303,7 @@ function generateBrmsCode() {
     const zLabel = zNames.join(', ');
     const xv = expCoef(xName) !== xName ? `${xName}Num` : xName;  // binäre Exposition: numerische 0/1-Kopie (ohne "_": brms entfernt Unterstriche aus Antwortnamen → rescor__XNum__Y)
     return [
-      `# INSTRUMENTAL VARIABLE — Bayesian joint model (McElreath SR 2020, Ch. 15)`,
+      `# INSTRUMENTAL VARIABLE — Bayesian joint model (McElreath SR 2020, Ch. 14.3.1)`,
       `# Instruments: ${zLabel}`,
       '# Both equations estimated jointly (Seemingly Unrelated Regressions).',
       '# rescor = TRUE captures unobserved confounders (U).',
@@ -5353,6 +5361,34 @@ function loadExample() {
     [[sId, w], [sId, a], [sId, m], [a, m], [a, d], [m, d], [w, d]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = w; state.outcome = d;
     showToast('Backdoor waffles: {South} or {MarriageAge, MarriageRate}', 'ok');
+  } else if (scenario === 'butterfly') {
+    // Butterfly bias: U1→X, U1→M, U2→M, U2→Y, M→X, M→Y, X→Y (U2 latent, U1 gemessen) — M ist Confounder UND Collider
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const m = mk('Health', 0, -105), u1 = mk('Motivation', -200, -35), u2 = mk('Genetics', 200, -35, true), xId = mk('Exercise', -200, 85), yId = mk('Mood', 200, 85);
+    [[u1, xId], [u1, m], [u2, m], [u2, yId], [m, xId], [m, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Butterfly bias: Health alone is not enough — {Health, Motivation} closes both paths', 'ok');
+  } else if (scenario === 'amplify') {
+    // Z→X, X→Y, U(latent)→X, U→Y — Z ist ein reines Instrument; Kontrolle für Z verstärkt die Verzerrung
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const z = mk('Voucher', -210, 40), xId = mk('Exercise', -70, 40), yId = mk('Fitness', 130, 40), u = mk('Motivation', 30, -95, true);
+    [[z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Bias amplification: do not control for the Voucher, use it as an instrument', 'ok');
+  } else if (scenario === 'proxy') {
+    // U(latent)→X, U→Y, U→P, X→Y — P ist ein gemessener Proxy für U
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const u = mk('Stress', 0, -95, true), p = mk('Cortisol', 200, -95), xId = mk('Meditation', -150, 60), yId = mk('WellBeing', 150, 60);
+    [[u, xId], [u, yId], [u, p], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Proxy: controlling for Cortisol is not enough — Stress is not measured, the effect is not identifiable', 'ok');
+  } else if (scenario === 'badiv') {
+    // Z→X, Z→Y (Ausschlussrestriktion verletzt), U(latent)→X, U→Y, X→Y
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const z = mk('Referral', -210, 135), xId = mk('Therapy', -50, 40), yId = mk('Recovery', 130, 40), u = mk('Severity', 40, -95, true);
+    [[z, xId], [z, yId], [u, xId], [u, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Invalid instrument: Referral also acts directly on Recovery — the tool finds no instrument', 'ok');
   }
 
   renderSidebar();
@@ -5467,13 +5503,37 @@ const EXAMPLE_PARAMS = {
     roots: { South: ['Bernoulli', 0.3, 1] },
     coefs: { 'South>WaffleHouse': 20, 'South>MarriageAge': -1.5, 'South>MarriageRate': 1.5, 'MarriageAge>MarriageRate': -0.8, 'MarriageAge>Divorce': -0.5, 'MarriageRate>Divorce': 0.4, 'WaffleHouse>Divorce': 0.02 },
   },
+  // Butterfly bias (Ding & Miratrix 2015): true 2; naive 3.83; Health only 1.57; Motivation only 4.11; Health + Motivation 2.00 (R, n = 400,000).
+  butterfly: {
+    nonRoots: { Health: { dist: 'Normal', int: 0, sd: 0.8 }, Exercise: { dist: 'Normal', int: 3, sd: 1 }, Mood: { dist: 'Normal', int: 50, sd: 5 } },
+    roots: { Motivation: ['Normal', 0, 1], Genetics: ['Normal', 0, 1] },
+    coefs: { 'Motivation>Health': 0.6, 'Genetics>Health': 0.6, 'Motivation>Exercise': 0.8, 'Health>Exercise': 0.6, 'Genetics>Mood': 3, 'Health>Mood': 3, 'Exercise>Mood': 2 },
+  },
+  // Bias amplification: true 2; naive 3.0; controlling for Voucher 5.0; IV with Voucher 2.0 (R, n = 400,000).
+  amplify: {
+    nonRoots: { Exercise: { dist: 'Normal', int: 4, sd: 0.5 }, Fitness: { dist: 'Normal', int: 50, sd: 5 } },
+    roots: { Voucher: ['Normal', 0, 1], Motivation: ['Normal', 0, 1] },
+    coefs: { 'Voucher>Exercise': 1, 'Motivation>Exercise': 0.5, 'Motivation>Fitness': 3, 'Exercise>Fitness': 2 },
+  },
+  // Proxy for a latent confounder: true +1; naive −0.47 (sign flip); with Cortisol 0.30; with Stress itself 1.0 (R, n = 400,000).
+  proxy: {
+    nonRoots: { Meditation: { dist: 'Normal', int: 3, sd: 1 }, Cortisol: { dist: 'Normal', int: 0, sd: 0.6 }, WellBeing: { dist: 'Normal', int: 50, sd: 5 } },
+    roots: { Stress: ['Normal', 0, 1] },
+    coefs: { 'Stress>Meditation': 0.8, 'Stress>Cortisol': 0.8, 'Stress>WellBeing': -3, 'Meditation>WellBeing': 1 },
+  },
+  // Invalid instrument: true 2; naive 1.1; IV with Referral 4.47 (exclusion restriction violated; R, n = 400,000).
+  badiv: {
+    nonRoots: { Therapy: { dist: 'Normal', int: 3, sd: 0.8 }, Recovery: { dist: 'Normal', int: 50, sd: 5 } },
+    roots: { Referral: ['Normal', 0, 1], Severity: ['Normal', 0, 1] },
+    coefs: { 'Referral>Therapy': 0.6, 'Severity>Therapy': 0.8, 'Referral>Recovery': 1.5, 'Severity>Recovery': -3, 'Therapy>Recovery': 2 },
+  },
 };
 
 // ============================================================
 // POP-UP „INFOS ZUM DAG“ — Erklärung zum geladenen Beispiel: Geschichte, DAG-Bild, Falle, Zahlen, Lösung im Tool
 // (Zahlen aus Simulationen mit den Voreinstellungen, n = 400 000; Kernaussagen in tests/golem_builder abgesichert)
 // ============================================================
-const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
+const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles','butterfly','amplify','proxy','badiv']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
 const DAG_INFO = {
  "confounder": {
   "title": "Confounder (fork)",
@@ -5510,7 +5570,7 @@ const DAG_INFO = {
    "Switch on check mode and click Z: the path is closed and the set is valid.",
    "Deselect Z again: the open path X ← Z → Y is highlighted."
   ],
-  "ref": "McElreath (2020), Ch. 5–6 (fork); Pearl (2009), Ch. 3"
+  "ref": "McElreath (2020), Ch. 5.1 and 6.4.1 (The Fork); Pearl (2009), Ch. 3"
  },
  "collider": {
   "title": "Collider",
@@ -5545,7 +5605,7 @@ const DAG_INFO = {
   "tryit": [
    "Switch on check mode and click C: the tool reports that the collider path is opened."
   ],
-  "ref": "McElreath (2020), Ch. 6.3 (collider bias)"
+  "ref": "McElreath (2020), Ch. 6.3 (Collider bias)"
  },
  "mediation": {
   "title": "Mediator (chain)",
@@ -5582,7 +5642,7 @@ const DAG_INFO = {
    "Toggle “Effect of interest” between total and direct and watch the adjustment set.",
    "In check mode click M: a warning says M is a mediator."
   ],
-  "ref": "Pearl (2009), Ch. 4.5; McElreath (2020), Ch. 5"
+  "ref": "Pearl (2009), Ch. 4.5; McElreath (2020), Ch. 6.2 (Post-treatment bias)"
  },
  "mediation_confounder": {
   "title": "Mediator + confounder",
@@ -5628,7 +5688,7 @@ const DAG_INFO = {
   "tryit": [
    "Toggle the effect of interest: the set switches between {Z} and {Z, M}."
   ],
-  "ref": "McElreath (2020), Ch. 5–6"
+  "ref": "McElreath (2020), Ch. 6.2 and 6.4"
  },
  "serial_mediation": {
   "title": "Serial mediation",
@@ -5668,7 +5728,7 @@ const DAG_INFO = {
   "tryit": [
    "In check mode click M1 or M2: both are mediators on the causal path."
   ],
-  "ref": "McElreath (2020), Ch. 5; Hayes (2018)"
+  "ref": "Hayes (2022), Introduction to Mediation, Moderation, and Conditional Process Analysis, 3rd ed."
  },
  "parallel_mediation": {
   "title": "Parallel mediation",
@@ -5708,7 +5768,7 @@ const DAG_INFO = {
   "tryit": [
    "Set “Effect of interest” to direct: both mediators now belong in the set."
   ],
-  "ref": "McElreath (2020), Ch. 5; Hayes (2018)"
+  "ref": "Hayes (2022), Introduction to Mediation, Moderation, and Conditional Process Analysis, 3rd ed."
  },
  "iv": {
   "title": "Instrumental variable (IV)",
@@ -5744,7 +5804,7 @@ const DAG_INFO = {
   "tryit": [
    "Note the “Not identifiable” hint in the sidebar and the line “Instrument found: Z”."
   ],
-  "ref": "Angrist & Pischke (2009); McElreath (2020), Ch. 14–15"
+  "ref": "Angrist & Pischke (2009), Ch. 4; McElreath (2020), Ch. 14.3.1 (Instrumental variables)"
  },
  "frontdoor": {
   "title": "Front door",
@@ -5780,7 +5840,7 @@ const DAG_INFO = {
   "tryit": [
    "Sidebar: “Front Door (Serial mediation): M”."
   ],
-  "ref": "Pearl (2009), Ch. 3.3; Pearl, Glymour & Jewell (2016)"
+  "ref": "Pearl (2009), Ch. 3.3; McElreath (2020), Ch. 14.3.2; Pearl, Glymour & Jewell (2016)"
  },
  "mosquito": {
   "title": "Mosquito net → Malaria (lecture example)",
@@ -5822,7 +5882,7 @@ const DAG_INFO = {
  "mbias": {
   "title": "M-bias: VitaminD → Bone",
   "story": "You want to know whether vitamin D strengthens bones (true: +0.05 g/cm²). You also measured “checkups” and think: “To be safe I control for it.” That is a mistake.",
-  "trap": "Checkups arise from two independent, unmeasured reasons: prevention behaviour (which also explains vitamin D intake) and genetics (which influences bones). By nature these two routes are separate. If you control for checkups, you connect them — a collider.",
+  "trap": "Checkups arise from two independent, unmeasured reasons: prevention behaviour (which also explains vitamin D intake) and genetics (which influences bones). By nature these two routes are separate. If you control for checkups, you connect them — a collider. In real data M-bias is often smaller than confounding bias (Ding & Miratrix 2015); here the paths are deliberately chosen strong.",
   "rows": [
    [
     "True effect of VitaminD on Bone",
@@ -5853,7 +5913,7 @@ const DAG_INFO = {
   "tryit": [
    "Switch on check mode and click Checkups: the opened collider path is highlighted."
   ],
-  "ref": "McElreath (2020), Ch. 6; Cinelli, Forney & Pearl (2022), “A Crash Course in Good and Bad Controls”"
+  "ref": "McElreath (2020), Ch. 6.3; Cinelli, Forney & Pearl (2024), Sociological Methods & Research 53(3), 1071–1104, Model 7; Ding & Miratrix (2015), Journal of Causal Inference 3(1), 41–57"
  },
  "berkeley": {
   "title": "Simpson / Berkeley: Female → Admission",
@@ -5894,7 +5954,7 @@ const DAG_INFO = {
   "tryit": [
    "Toggle “Effect of interest”: the set switches between {∅} and {Selectivity}."
   ],
-  "ref": "Bickel, Hammel & O’Connell (1975); McElreath (2020), Ch. 6"
+  "ref": "Bickel, Hammel & O’Connell (1975), Science 187(4175), 398–404; McElreath (2020), Ch. 11.1.4"
  },
  "collider_desc": {
   "title": "Collider descendant: Training → Performance",
@@ -5935,7 +5995,7 @@ const DAG_INFO = {
   "tryit": [
    "Switch on check mode and click Sponsor: the tool highlights the opened path."
   ],
-  "ref": "McElreath (2020), Ch. 6.3; Pearl (2009), Ch. 3.3"
+  "ref": "McElreath (2020), Ch. 6.3 and 6.4.1 (The Descendant)"
  },
  "med_outcome_conf": {
   "title": "Mediator-outcome confounder: Exercise → BloodPress",
@@ -5982,7 +6042,7 @@ const DAG_INFO = {
    "Set “Effect of interest” to direct: the set becomes {Fitness, Age}.",
    "Check mode: pick only Fitness — the tool names the open path."
   ],
-  "ref": "Pearl (2009); VanderWeele (2015), Explanation in Causal Inference"
+  "ref": "VanderWeele (2015), Explanation in Causal Inference, Oxford University Press; Cinelli, Forney & Pearl (2024), section “Total versus direct effects”"
  },
  "cond_iv": {
   "title": "Conditional instrument: Education → Income",
@@ -6023,7 +6083,7 @@ const DAG_INFO = {
   "tryit": [
    "The sidebar shows “Conditional instrument: Distance | Region”."
   ],
-  "ref": "Card (1995); Textor et al. (2016), dagitty"
+  "ref": "Card (1995), “Using geographic variation in college proximity to estimate the return to schooling”; Textor et al. (2016), International Journal of Epidemiology 45(6), 1887–1894"
  },
  "frontdoor_conf": {
   "title": "Front door as a set: Smoking → CellDamage",
@@ -6202,6 +6262,174 @@ const DAG_INFO = {
    "Open the testable implications (also as R code)."
   ],
   "ref": "McElreath (2020), Ch. 6.4.3, p. 187"
+ },
+ "butterfly": {
+  "title": "Butterfly bias: Exercise → Mood",
+  "story": "Does exercise improve mood (true: +2 points per hour)? Healthier people exercise more and have a better mood. Health itself depends on motivation (measured) and genetics (not measured); motivation also affects exercise, genetics also affects mood.",
+  "trap": "Health is a confounder <em>and</em> a collider at the same time (“butterfly”). If you omit it, the confounder path <code>Exercise ← Health → Mood</code> stays open. If you include it, you open the collider path <code>Exercise ← Motivation → Health ← Genetics → Mood</code>. Both bias. In real data this is often weaker than confounding bias (Ding & Miratrix 2015); here the paths are deliberately chosen strong.",
+  "rows": [
+   [
+    "True effect of Exercise on Mood",
+    "2.00",
+    "truth"
+   ],
+   [
+    "Naive: no control",
+    "3.83 (too high)",
+    "bad"
+   ],
+   [
+    "Controlling only for Health",
+    "1.57 (too low)",
+    "bad"
+   ],
+   [
+    "Controlling only for Motivation",
+    "4.11 (too high)",
+    "bad"
+   ],
+   [
+    "Controlling for Health and Motivation",
+    "2.00",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Recognise both routes: the confounder path via Health and the collider path that opens when you control for it.",
+   "Health must be in the model (confounder). The collider path this opens is closed by a measured cause of Health: Motivation.",
+   "The tool names {Health, Motivation} as the adjustment set. Genetics is latent and not needed. If both causes were unknown, the effect would not be identifiable."
+  ],
+  "terms": [
+   "butterfly",
+   "confounder",
+   "collider",
+   "adjset"
+  ],
+  "tryit": [
+   "Check mode: pick only Health — the tool names the opened path.",
+   "Then add Motivation: the set becomes valid."
+  ],
+  "ref": "Ding & Miratrix (2015), Journal of Causal Inference 3(1), 41–57; McElreath (2020), Ch. 6.3 and 6.4"
+ },
+ "amplify": {
+  "title": "Bias amplification: Exercise → Fitness",
+  "story": "Does exercise make you fitter (true: +2 points per hour)? Motivation (not measurable) influences exercise and fitness. A randomly distributed gym voucher influences only how much exercise someone does. The obvious thought: “I control for everything measurable, including the voucher.”",
+  "trap": "The voucher explains a large part of the differences in exercise that have nothing to do with motivation. If you control for it, the variation in exercise that remains comes mostly from motivation. The confounder’s influence grows relative to the true effect: the bias gets <em>larger</em> instead of smaller (bias amplification, in linear models).",
+  "rows": [
+   [
+    "True effect of Exercise on Fitness",
+    "2.0",
+    "truth"
+   ],
+   [
+    "Naive: no control",
+    "3.0 (too high)",
+    "bad"
+   ],
+   [
+    "Controlling for Voucher",
+    "5.0 (much higher still)",
+    "bad"
+   ],
+   [
+    "IV estimator with Voucher as instrument",
+    "2.0",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Do <strong>not</strong> use the voucher as a control variable.",
+   "Use it as an instrument instead: <code>ivreg(Fitness ~ Exercise | Voucher)</code>.",
+   "The tool recognises the instrument and generates the IV code (glmmTMB, brms, power). In the “may control” list the voucher carries a warning."
+  ],
+  "terms": [
+   "amplification",
+   "instrument",
+   "latent"
+  ],
+  "tryit": [
+   "Check mode: click Voucher — the path via Motivation stays open, the set is not valid.",
+   "Sidebar: “Instrument found: Voucher”."
+  ],
+  "ref": "Pearl (2010), UAI proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Model 10"
+ },
+ "proxy": {
+  "title": "Proxy for a latent confounder: Meditation → WellBeing",
+  "story": "Does meditation improve well-being (true: +1 per hour)? Stress (not measurable) influences both: people who are stressed meditate more and feel worse. Only cortisol is measured, a noisy indicator of stress.",
+  "trap": "Because stress is missing, the path <code>Meditation ← Stress → WellBeing</code> stays open: naively meditation even looks harmful (−0.47 instead of +1). Controlling for cortisol helps only partly because it reflects stress imprecisely. Residual confounding remains.",
+  "rows": [
+   [
+    "True effect of Meditation on WellBeing",
+    "+1.00",
+    "truth"
+   ],
+   [
+    "Naive: no control",
+    "−0.47 (wrong sign)",
+    "bad"
+   ],
+   [
+    "Controlling for Cortisol",
+    "+0.30 (better, but wrong)",
+    "bad"
+   ],
+   [
+    "If Stress itself were measured",
+    "+1.00",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "First check whether stress can be measured directly — that would be the solution.",
+   "Otherwise the effect is not identifiable by adjustment: the tool says so and warns in the generated code.",
+   "Options: a measurement-error model for stress (e.g. brms with <code>me()</code>, see the Advanced Model Builder), a sensitivity analysis, or an instrument."
+  ],
+  "terms": [
+   "proxy",
+   "latent",
+   "confounder"
+  ],
+  "tryit": [
+   "Sidebar: “Not identifiable” despite measured Cortisol.",
+   "Check mode: click Cortisol — the path via Stress stays open."
+  ],
+  "ref": "Kuroki & Pearl (2014), Biometrika 101(2), 423–437; McElreath (2020), Ch. 15.1 (Measurement error)"
+ },
+ "badiv": {
+  "title": "Invalid instrument: Therapy → Recovery",
+  "story": "Does therapy affect recovery (true: +2 per therapy hour)? The severity of the illness (not measurable) influences both. The doctor’s referral steers how much therapy someone gets — but it also acts directly on recovery, e.g. through other treatments.",
+  "trap": "An instrument may act on Y only <em>through X</em>. Here the referral has a second route to recovery (exclusion restriction violated). If you use it as an instrument anyway, you credit the direct referral effect to the therapy effect — and this assumption cannot be tested from the data.",
+  "rows": [
+   [
+    "True effect of Therapy on Recovery",
+    "2.0",
+    "truth"
+   ],
+   [
+    "Naive: no control",
+    "1.1 (too low)",
+    "bad"
+   ],
+   [
+    "IV with Referral as “instrument”",
+    "4.47 (more biased than naive)",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Check the three instrument conditions: relevance holds, independence of severity holds, exclusion is <strong>violated</strong> (Referral → Recovery).",
+   "The tool therefore finds no instrument, generates no IV code and warns about non-identifiability.",
+   "A usable instrument would have no direct path to recovery — or additional assumptions with a sensitivity analysis."
+  ],
+  "terms": [
+   "exclusion",
+   "instrument",
+   "latent"
+  ],
+  "tryit": [
+   "Sidebar: no “Instrument found”, only “Not identifiable”."
+  ],
+  "ref": "Angrist & Pischke (2009), Ch. 4; McElreath (2020), Ch. 14.3.1"
  }
 };
 const DAG_TERMS = {
@@ -6256,6 +6484,26 @@ const DAG_TERMS = {
  "simpson": [
   "Simpson’s paradox",
   "The overall trend and the trend within groups point in opposite directions."
+ ],
+ "butterfly": [
+  "Butterfly bias",
+  "A variable is a confounder and a collider at the same time (M-structure plus arrows from M to X and Y). Neither controlling nor omitting it is enough on its own."
+ ],
+ "amplification": [
+  "Bias amplification",
+  "If you control for a variable that affects only X (a pure instrument), the “clean” variation in X shrinks and the share of the confounder rises: the bias gets larger."
+ ],
+ "proxy": [
+  "Proxy variable",
+  "A measured but noisy indicator of an unmeasured variable (here cortisol for stress). Controlling for the proxy removes the bias only partly."
+ ],
+ "exclusion": [
+  "Exclusion restriction",
+  "Condition for an instrument: it acts on Y only through X. If there is a second route to Y it is not a valid instrument, and this cannot be tested from the data."
+ ],
+ "tablefallacy": [
+  "Table 2 fallacy",
+  "Reading all coefficients of a regression model as effects. Only the coefficient of the exposure is meant for its effect; those of the covariates are usually just direct parts."
  ]
 };
 
