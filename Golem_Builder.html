@@ -801,6 +801,11 @@ canvas {
         <option value="iv">Instrumentalvariable: Z→X, X→Y, U(latent)→X, U→Y</option>
         <option value="frontdoor">Front Door: X→M→Y, U(latent)→X, U→Y</option>
         <option value="mosquito">Moskitonetz → Malaria (Vorlesungsbeispiel, ATE = −15)</option>
+        <option value="mbias">M-Bias: VitaminD → Knochen (Kontrolle von Arztbesuchen schadet)</option>
+        <option value="berkeley">Simpson/Berkeley: Frau → Zulassung (Konkurrenz als Mediator)</option>
+        <option value="collider_desc">Collider-Nachkomme: Training → Leistung (Kader, Sponsor)</option>
+        <option value="med_outcome_conf">Mediator-Outcome-Confounder: Bewegung → Blutdruck (Alter)</option>
+        <option value="cond_iv">Bedingtes Instrument: Bildung → Einkommen (Distanz | Region)</option>
       </select>
       <button class="btn btn-example" id="btnExample">Laden</button>
     </div>
@@ -4996,61 +5001,130 @@ function loadExample() {
      [ge, xId], [ge, yId], [ins, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Moskitonetz: Einkommen, Gesundheit und Temperatur müssen kontrolliert werden', 'ok');
+  } else if (scenario === 'mbias') {
+    // M-Bias: U1→X, U1→M, U2→M, U2→Y, X→Y (U1, U2 latent) — M ist ein Collider, Adjustment für M öffnet X←U1→M←U2→Y
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const u1 = mk('Vorsorge', -190, -60, true), u2 = mk('Genetik', 190, -60, true), m = mk('Arztbesuche', 0, -140);
+    const xId = mk('VitaminD', -190, 70), yId = mk('Knochen', 190, 70);
+    [[u1, xId], [u1, m], [u2, m], [u2, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('M-Bias: Arztbesuche NICHT kontrollieren — das Adjustment-Set ist leer', 'ok');
+  } else if (scenario === 'berkeley') {
+    // Simpson/Berkeley: X→M→Y plus direkte Kante X→Y (M = Fachwahl)
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const xId = mk('Frau', -190, 40), m = mk('Konkurrenz', 0, -70), yId = mk('Zulassung', 190, 40);
+    [[xId, m], [m, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Simpson/Berkeley: totaler Effekt negativ, direkter Effekt positiv — Effekttyp umschalten', 'ok');
+  } else if (scenario === 'collider_desc') {
+    // X→Y, X→C←Y, C→D — auch die Kontrolle des Nachkommens D öffnet den Collider-Pfad
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const xId = mk('Training', -190, -50), yId = mk('Leistung', 190, -50), c = mk('Kader', 0, 40), d = mk('Sponsor', 0, 130);
+    [[xId, yId], [xId, c], [yId, c], [c, d]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Collider-Nachkomme: weder Kader noch Sponsor kontrollieren', 'ok');
+  } else if (scenario === 'med_outcome_conf') {
+    // X→M→Y, X→Y, Z→M, Z→Y (X randomisiert: totaler Effekt ohne Adjustment; direkter Effekt braucht M und Z)
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const xId = mk('Bewegung', -210, 50), m = mk('Fitness', 0, 50), yId = mk('Blutdruck', 210, 50), z = mk('Alter', 0, -90);
+    [[xId, m], [m, yId], [xId, yId], [z, m], [z, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Mediator-Outcome-Confounder: direkter Effekt braucht Fitness UND Alter', 'ok');
+  } else if (scenario === 'cond_iv') {
+    // Card-Beispiel: W→Z, Z→X, X→Y, W→Y, U(latent)→X, U→Y — Z ist nur bedingt auf W ein gültiges Instrument
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const w = mk('Region', -210, -90), z = mk('Distanz', -210, 50), xId = mk('Bildung', 0, 50), yId = mk('Einkommen', 210, 50), u = mk('Begabung', 0, -90, true);
+    [[w, z], [w, yId], [z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Bedingtes Instrument: Distanz ist nur gegeben Region ein gültiges Instrument', 'ok');
   }
 
   renderSidebar();
   runAnalysis();
   drawCanvas();
   updatePartB();
-  if (scenario === 'mosquito') applyMosquitoParams();
+  if (EXAMPLE_PARAMS[scenario]) applyExampleParams(EXAMPLE_PARAMS[scenario]);
   updateOverlay();
 }
 
-// Parameter des Moskitonetz-Beispiels (Schritt 2). Moskitonetz ist dichotom und wirkt linear (identity link) auf Malaria
-// (%-Risiko) — β = −15 ist daher exakt der ATE in der Population (kein Interaktionsterm, keine Nichtlinearität).
-// Konfundierung: Einkommen/Temperatur/Gesundheit beeinflussen Netznutzung UND Malaria; die naive Differenz weicht vom ATE ab.
-// Mit diesen Werten (in R mit n = 200 000 geprüft): P(Netz) ≈ .47, Malaria Ø ≈ 50 %, ≈ 96 % der Werte in [35, 65],
-// naive Differenz ≈ −17, adjustierter Schätzer ≈ −15.
-function applyMosquitoParams() {
+// Setzt die Parameter eines Beispiels in Schritt 2 (Verteilungen, Intercepts, Streuungen, Kantenkoeffizienten).
+// Standardisierungsmodus muss aus sein (Rohskala); zuerst die Verteilungen der Nicht-Wurzelknoten (das 'change'-Event baut
+// die Tabelle neu auf), danach alles Übrige. Koeffizienten sind Kanten "Von>Nach" zugeordnet.
+function applyExampleParams(spec) {
   if (STD_MODE) toggleStdMode();   // Rohskala nötig — der Standardisierungsmodus würde β und σ überschreiben
   const idOf = name => state.nodes.find(n => n.name === name).id;
-  const nonRoots = {
-    Geeignet:    { dist: 'Bernoulli', int: -0.8 },
-    Gesundheit:  { dist: 'Normal',    int: 0, sd: 0.9 },
-    Moskitonetz: { dist: 'Bernoulli', int: -1.1 },
-    Malaria:     { dist: 'Normal',    int: 58, sd: 2 },
-  };
-  // 1) Verteilungen zuerst setzen (das 'change'-Event baut die Tabelle neu auf → Eingaben danach neu suchen)
-  Object.entries(nonRoots).forEach(([name, p]) => {
+  Object.entries(spec.nonRoots).forEach(([name, p]) => {
     const sel = document.querySelector(`[data-nonroot-dist="${idOf(name)}"]`);
     if (sel) { sel.value = p.dist; sel.dispatchEvent(new Event('change', { bubbles: true })); }
   });
   const setVal = (selector, v) => { const el = document.querySelector(selector); if (el) el.value = v; };
-  const roots = { Einkommen: ['Normal', 0, 1], Temperatur: ['Normal', 0, 1], Personen: ['Poisson', 4, 1], Insektizide: ['Bernoulli', 0.4, 1] };
-  Object.entries(roots).forEach(([name, [dist, mean, sd]]) => {
+  Object.entries(spec.roots).forEach(([name, [dist, mean, sd]]) => {
     const id = idOf(name), sel = document.querySelector(`[data-root-dist="${id}"]`);
     if (!sel) return;
     sel.value = dist; updateRootDist(sel, id);
     setVal(`[data-root-mean="${id}"]`, mean); setVal(`[data-root-sd="${id}"]`, sd);
   });
-  Object.entries(nonRoots).forEach(([name, p]) => {
+  Object.entries(spec.nonRoots).forEach(([name, p]) => {
     setVal(`[data-nonroot-intercept="${idOf(name)}"]`, p.int);
     if (p.sd !== undefined) setVal(`[data-nonroot-sd="${idOf(name)}"]`, p.sd);
   });
-  const coefs = {
-    'Einkommen>Geeignet': 0.8, 'Personen>Geeignet': 0.2,
-    'Einkommen>Gesundheit': 0.5,
-    'Einkommen>Moskitonetz': 0.9, 'Temperatur>Moskitonetz': 0.4, 'Personen>Moskitonetz': 0.1,
-    'Geeignet>Moskitonetz': 1, 'Gesundheit>Moskitonetz': 0.4,
-    'Moskitonetz>Malaria': -15, 'Einkommen>Malaria': -2, 'Temperatur>Malaria': 1.5,
-    'Gesundheit>Malaria': -1, 'Insektizide>Malaria': -2,
-  };
   state.edges.forEach(e => {
-    const v = coefs[getNodeName(e.from) + '>' + getNodeName(e.to)];
+    const v = spec.coefs[getNodeName(e.from) + '>' + getNodeName(e.to)];
     if (v !== undefined) setVal(`[data-edge-coef="${e.id}"]`, v);
   });
   refreshImplCode();
 }
+
+// M-Bias (VitaminD → Knochen, Knochendichte in g/cm²): Vorsorge und Genetik sind latent; Arztbesuche (Zähldaten) sind ihr gemeinsamer Effekt (Collider).
+//   Ohne Adjustierung ist der Effekt unverzerrt (wahr 0,05); Kontrolle von Arztbesuchen ergibt in R (n = 300 000) ≈ 0,025 statt 0,05.
+// Simpson/Berkeley (Frau → Konkurrenz → Zulassung, plus direkte Kante): Frauen wählen stärker umkämpfte Fächer (β = 0,8). Der naive Unterschied in der
+//   Zulassungsquote ist negativ (≈ −10 Prozentpunkte), der direkte Effekt (logit, gegeben Konkurrenz) aber positiv (+0,25).
+// Collider-Nachkomme (Training → Leistung; Kader und Sponsor): Kader ist Collider von Training und Leistung, Sponsor ein Nachkomme davon.
+//   Wahr 1,2 Punkte je Wochenstunde. Naiv 1,2; Kontrolle von Kader ergibt in R (n = 300 000) ≈ 0,75, von Sponsor ≈ 0,90 (beides verzerrt).
+// Mediator-Outcome-Confounder (Bewegung randomisiert → Fitness → Blutdruck; Alter → Fitness, Alter → Blutdruck): totaler Effekt −4,5 mmHg ohne Adjustierung,
+//   direkter Effekt −2. Direkt nur mit Fitness: ≈ +0,7 (verzerrt); mit Fitness UND Alter: ≈ −2,0.
+// Bedingtes Instrument (Card 1995; Distanz zur Hochschule | Region): wahrer Bildungseffekt 2,5 (Tsd. € je Jahr). Naiv ≈ 3,6 (mit Region) bzw. 3,8; 2SLS mit Region ≈ 2,5;
+//   2SLS ohne Region ≈ 4,2 (verzerrt). Der erzeugte Code kennt nur einfache Instrumente — das bedingte Instrument wird nur angezeigt.
+const EXAMPLE_PARAMS = {
+  // Parameter des Moskitonetz-Beispiels (Schritt 2). Moskitonetz ist dichotom und wirkt linear (identity link) auf Malaria
+  // (%-Risiko) — β = −15 ist daher exakt der ATE in der Population (kein Interaktionsterm, keine Nichtlinearität).
+  // Konfundierung: Einkommen/Temperatur/Gesundheit beeinflussen Netznutzung UND Malaria; die naive Differenz weicht vom ATE ab.
+  // Mit diesen Werten (in R mit n = 200 000 geprüft): P(Netz) ≈ .47, Malaria Ø ≈ 50 %, ≈ 96 % der Werte in [35, 65],
+  // naive Differenz ≈ −17, adjustierter Schätzer ≈ −15.
+  mosquito: {
+    nonRoots: { Geeignet: { dist: 'Bernoulli', int: -0.8 }, Gesundheit: { dist: 'Normal', int: 0, sd: 0.9 },
+                Moskitonetz: { dist: 'Bernoulli', int: -1.1 }, Malaria: { dist: 'Normal', int: 58, sd: 2 } },
+    roots: { Einkommen: ['Normal', 0, 1], Temperatur: ['Normal', 0, 1], Personen: ['Poisson', 4, 1], Insektizide: ['Bernoulli', 0.4, 1] },
+    coefs: { 'Einkommen>Geeignet': 0.8, 'Personen>Geeignet': 0.2, 'Einkommen>Gesundheit': 0.5,
+             'Einkommen>Moskitonetz': 0.9, 'Temperatur>Moskitonetz': 0.4, 'Personen>Moskitonetz': 0.1, 'Geeignet>Moskitonetz': 1, 'Gesundheit>Moskitonetz': 0.4,
+             'Moskitonetz>Malaria': -15, 'Einkommen>Malaria': -2, 'Temperatur>Malaria': 1.5, 'Gesundheit>Malaria': -1, 'Insektizide>Malaria': -2 },
+  },
+  'mbias': {
+    nonRoots: { VitaminD: { dist: 'Bernoulli', int: 0 }, Arztbesuche: { dist: 'Poisson', int: 0.8 }, Knochen: { dist: 'Normal', int: 1, sd: 0.1 } },
+    roots: { Vorsorge: ['Normal', 0, 1], Genetik: ['Normal', 0, 1] },
+    coefs: { 'Vorsorge>VitaminD': 1.2, 'Vorsorge>Arztbesuche': 0.5, 'Genetik>Arztbesuche': 0.5, 'Genetik>Knochen': 0.1, 'VitaminD>Knochen': 0.05 },
+  },
+  'berkeley': {
+    nonRoots: { Konkurrenz: { dist: 'Normal', int: 0, sd: 1 }, Zulassung: { dist: 'Bernoulli', int: -0.2 } },
+    roots: { Frau: ['Bernoulli', 0.45, 1] },
+    coefs: { 'Frau>Konkurrenz': 0.8, 'Konkurrenz>Zulassung': -0.9, 'Frau>Zulassung': 0.25 },
+  },
+  'collider_desc': {
+    nonRoots: { Leistung: { dist: 'Normal', int: 50, sd: 8 }, Kader: { dist: 'Bernoulli', int: -10 }, Sponsor: { dist: 'Bernoulli', int: -3 } },
+    roots: { Training: ['Normal', 10, 3] },
+    coefs: { 'Training>Leistung': 1.2, 'Training>Kader': 0.25, 'Leistung>Kader': 0.12, 'Kader>Sponsor': 5 },
+  },
+  'med_outcome_conf': {
+    nonRoots: { Fitness: { dist: 'Normal', int: 55, sd: 5 }, Blutdruck: { dist: 'Normal', int: 115, sd: 8 } },
+    roots: { Bewegung: ['Bernoulli', 0.5, 1], Alter: ['Normal', 50, 10] },
+    coefs: { 'Bewegung>Fitness': 5, 'Alter>Fitness': -0.3, 'Fitness>Blutdruck': -0.5, 'Alter>Blutdruck': 0.6, 'Bewegung>Blutdruck': -2 },
+  },
+  'cond_iv': {
+    nonRoots: { Distanz: { dist: 'Normal', int: 4, sd: 2 }, Bildung: { dist: 'Normal', int: 13, sd: 1.5 }, Einkommen: { dist: 'Normal', int: 0, sd: 8 } },
+    roots: { Region: ['Normal', 0, 1], Begabung: ['Normal', 0, 1] },
+    coefs: { 'Region>Distanz': -1, 'Distanz>Bildung': -0.35, 'Begabung>Bildung': 1, 'Bildung>Einkommen': 2.5, 'Begabung>Einkommen': 4, 'Region>Einkommen': 3 },
+  },
+};
 
 // ============================================================
 // UTILITIES

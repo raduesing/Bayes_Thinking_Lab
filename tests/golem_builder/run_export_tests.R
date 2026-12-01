@@ -91,7 +91,8 @@ for (rec in R$results) {
     ident <- length(adjustmentSets(g, effect = if (direct) "direct" else "total")) > 0
     truth <- if (direct) { if (has_direct_edge) unname(coefs[[paste0(X, ">", Y)]]) else 0 } else total_effect(coefs, X, Y)
     lin <- all(sapply(path_nodes(coefs, X, Y), function(v) grepl(paste0("(^|\n)", v, " <- rnorm\\("), rec$codes$sim)))
-    if (isTRUE(rec$edgeTruth)) truth <- unname(coefs[[paste0(X, ">", Y)]])   # Linkskala: Kantenkoeffizient X->Y
+    edge_truth <- isTRUE(rec$edgeTruth) || (isTRUE(rec$edgeTruthDirect) && rec$effect == "direct")
+    if (edge_truth) truth <- unname(coefs[[paste0(X, ">", Y)]])   # Linkskala: Kantenkoeffizient X->Y
     e <- tm$env
     getx <- function(fit) { cf <- coef(summary(fit))$cond; r <- grep(paste0("^", X, "1?$"), rownames(cf), value = TRUE)[1]; cf[r, 1:2] }
     est <- se <- NA; what <- NULL
@@ -104,7 +105,7 @@ for (rec in R$results) {
     else if (!ident && what == "glmmTMB") {
       if (!grepl("NICHT IDENTIFIZIERBAR", rec$codes$tmb)) fail(tag, "Effekt nicht per Adjustierung identifizierbar, Code warnt aber nicht")
       else { checked <- checked + 1; lines <- c(lines, sprintf("  ok   %-44s %s: nicht identifizierbar → Code warnt (richtig)", tag, what)) } }
-    else if (!lin && !(isTRUE(rec$edgeTruth) && what == "glmmTMB")) notchecked <- c(notchecked, paste0(tag, ": ", what, " — nicht-lineare Kette, kein einfacher Sollwert"))
+    else if (!lin && !(edge_truth && what == "glmmTMB")) notchecked <- c(notchecked, paste0(tag, ": ", what, " — nicht-lineare Kette, kein einfacher Sollwert"))
     else {
       checked <- checked + 1; d <- abs(est - truth)
       if (d > 4 * se) fail(tag, sprintf("%s: Schätzer %.3f vs. wahr %.3f (|Δ|=%.3f > 4·SE=%.3f)", what, est, truth, d, 4 * se))

@@ -11,10 +11,11 @@
 <script>
 const q = new URLSearchParams(location.search);
 const N = q.get('n') || '5000', SEED = q.get('seed') || '42';
-const EXAMPLES = ['confounder','collider','mediation','mediation_confounder','serial_mediation','parallel_mediation','iv','frontdoor','mosquito'];
+const EXAMPLES = ['confounder','collider','mediation','mediation_confounder','serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv'];
 // Varianten mit anderen Verteilungen (Zusatzfälle zu den 9 Standardbeispielen): wie ein Nutzer, der im Tool
 // unter "Beziehungen quantifizieren" die Verteilung eines Knotens ändert. edgeTruth: erwarteter Koeffizient von X im
 // glmmTMB-Modell (Linkskala) = Kantenkoeffizient X->Y (gilt, wenn alle weiteren Eltern von Y im Modell adjustiert sind).
+// edgeTruthDirect: dasselbe, aber nur für den direkten Effekt (z. B. Berkeley: Y binär, totaler Effekt nicht als Pfadprodukt darstellbar).
 const VARIANTS = [
   { example: 'confounder', dists: { X: 'Bernoulli' }, edgeTruth: true },
   { example: 'confounder', dists: { X: 'Bernoulli', Y: 'Poisson' }, edgeTruth: true },
@@ -32,7 +33,7 @@ f.addEventListener('load', () => setTimeout(() => {
   const w = f.contentWindow, d = w.document, res = [], errors = [];
   const setEffect = t => { d.getElementById(t === 'direct' ? 'effectDirect' : 'effectTotal').checked = true;
                            d.getElementById(t === 'direct' ? 'effectDirect' : 'effectTotal').dispatchEvent(new w.Event('change', {bubbles:true})); };
-  const jobs = [...EXAMPLES.map(ex => ({ example: ex, dists: {} })), ...VARIANTS];
+  const jobs = [...EXAMPLES.map(ex => ({ example: ex, dists: {}, edgeTruthDirect: ex === 'berkeley' })), ...VARIANTS];
   const setDist = (S, name, dist) => {
     const node = S.nodes.find(n => n.name === name); if (!node) throw new Error('Knoten fehlt: ' + name);
     const rootSel = d.querySelector(`[data-root-dist="${node.id}"]`);
@@ -54,7 +55,7 @@ f.addEventListener('load', () => setTimeout(() => {
       const S = w.eval('state'), nm = id => w.getNodeName(id);
       const coefs = {};
       S.edges.forEach(e => { const el = d.querySelector(`[data-edge-coef="${e.id}"]`); coefs[nm(e.from) + '>' + nm(e.to)] = el ? parseFloat(el.value) : null; });
-      const rec = { example: ex, variant: Object.entries(job.dists).map(([k, v]) => k + '=' + v).join(','), edgeTruth: !!job.edgeTruth, effect: eff, X: nm(S.exposure), Y: nm(S.outcome), coefs, nodes: S.nodes.map(n => ({ name: n.name, latent: !!n.latent })), codes: {}, genErrors: {} };
+      const rec = { example: ex, variant: Object.entries(job.dists).map(([k, v]) => k + '=' + v).join(','), edgeTruth: !!job.edgeTruth, edgeTruthDirect: !!job.edgeTruthDirect, effect: eff, X: nm(S.exposure), Y: nm(S.outcome), coefs, nodes: S.nodes.map(n => ({ name: n.name, latent: !!n.latent })), codes: {}, genErrors: {} };
       for (const [k, fn] of Object.entries({ sim: 'generateRCode', tmb: 'generateTMBCode', brms: 'generateBrmsCode', impl: 'generateImplicationTestCode', dagitty: 'generateDagittyCode', power: 'generatePowerCode' })) {
         try { rec.codes[k] = w[fn](); } catch (e) { rec.genErrors[k] = String(e && e.stack || e); }
       }
