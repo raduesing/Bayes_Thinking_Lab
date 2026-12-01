@@ -26,7 +26,12 @@ const VARIANTS = [
   { example: 'serial_mediation', dists: { X: 'Bernoulli' } },
   { example: 'iv', dists: { X: 'Bernoulli' } },
   { example: 'frontdoor', dists: { X: 'Bernoulli' } },
-  { example: 'cond_iv', dists: { Bildung: 'Bernoulli' }, intercepts: { Bildung: 1.4 } },   // intercepts: passend zur neuen Verteilung (sonst P ≈ 1)
+  { example: 'cond_iv', dists: { Bildung: 'Bernoulli' }, intercepts: { Bildung: 1.4 } },
+  // Schalter "Direkter Pfad X → Y" (partielle Mediation, Koeffizient 0,3): Simulation und Schätzung müssen den direkten Effekt 0,3 treffen
+  { example: 'mediation', dists: {}, directPath: true },
+  { example: 'mediation_confounder', dists: {}, directPath: true },
+  { example: 'serial_mediation', dists: {}, directPath: true },
+  { example: 'parallel_mediation', dists: {}, directPath: true },   // intercepts: passend zur neuen Verteilung (sonst P ≈ 1)
 ];
 const EN_NAMES = { Bildung: 'Education' };   // Knotennamen der DE-Beispiele, die in EN anders heißen
 const f = document.getElementById('f'), out = document.getElementById('out');
@@ -52,6 +57,7 @@ f.addEventListener('load', () => setTimeout(() => {
       setEffect('total');
       w.loadExample();
       for (const [nmx, dist] of Object.entries(job.dists)) setDist(w.eval('state'), nmx, dist);
+      if (job.directPath) w.setDirectPath(true);
       for (const [nmx, v] of Object.entries(job.intercepts || {})) { const nd = w.eval('state').nodes.find(n => n.name === nameFor(nmx)); const el = d.querySelector(`[data-nonroot-intercept="${nd.id}"]`); if (el) el.value = v; }
       d.getElementById('simN').value = N; d.getElementById('simSeed').value = SEED;
       setEffect(eff);
@@ -59,7 +65,7 @@ f.addEventListener('load', () => setTimeout(() => {
       const S = w.eval('state'), nm = id => w.getNodeName(id);
       const coefs = {};
       S.edges.forEach(e => { const el = d.querySelector(`[data-edge-coef="${e.id}"]`); coefs[nm(e.from) + '>' + nm(e.to)] = el ? parseFloat(el.value) : null; });
-      const rec = { example: ex, variant: Object.entries(job.dists).map(([k, v]) => k + '=' + v).join(','), edgeTruth: !!job.edgeTruth, edgeTruthDirect: !!job.edgeTruthDirect, effect: eff, X: nm(S.exposure), Y: nm(S.outcome), coefs, nodes: S.nodes.map(n => ({ name: n.name, latent: !!n.latent })), codes: {}, genErrors: {} };
+      const rec = { example: ex, variant: [...Object.entries(job.dists).map(([k, v]) => k + '=' + v), job.directPath ? 'direktPfad=0.3' : ''].filter(Boolean).join(','), edgeTruth: !!job.edgeTruth, edgeTruthDirect: !!job.edgeTruthDirect, effect: eff, X: nm(S.exposure), Y: nm(S.outcome), coefs, nodes: S.nodes.map(n => ({ name: n.name, latent: !!n.latent })), codes: {}, genErrors: {} };
       for (const [k, fn] of Object.entries({ sim: 'generateRCode', tmb: 'generateTMBCode', brms: 'generateBrmsCode', impl: 'generateImplicationTestCode', dagitty: 'generateDagittyCode', power: 'generatePowerCode' })) {
         try { rec.codes[k] = w[fn](); } catch (e) { rec.genErrors[k] = String(e && e.stack || e); }
       }

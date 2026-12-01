@@ -828,6 +828,7 @@ canvas {
       </select>
       <button class="btn btn-example" id="btnExample">Load</button>
       <button class="btn btn-example" id="btnDagInfo" type="button" disabled title="Load an example first" style="background:var(--a6);border-color:var(--a6);">ℹ DAG info</button>
+      <button class="btn btn-example" id="btnDirect" type="button" style="display:none;background:var(--a4);border-color:var(--a4);" title="Adds or removes a direct arrow from X to Y (strength 0.3): partial instead of full mediation">Direct path X → Y: off</button>
     </div>
   </div>
 
@@ -2811,6 +2812,7 @@ function updateOverlay() {
 // ANALYSIS
 // ============================================================
 function runAnalysis() {
+  if (typeof updateDirectBtn === 'function') updateDirectBtn();   // Schalter-Beschriftung bei jeder Strukturänderung aktuell halten
   state.directResult = null;
   state.highlightAdjSet = new Set();
   state.highlightColliders = new Set();
@@ -5164,7 +5166,7 @@ function generateDagittyCode() {
 // EXAMPLES
 // ============================================================
 function clearState() {
-  currentExample = null; updateDagInfoBtn();
+  currentExample = null; updateDagInfoBtn(); updateDirectBtn();
   state.nodes = []; state.edges = [];
   state.exposure = null; state.outcome = null;
   state.selectedNode = null; state.highlightedNode = null; state.dragging = null;
@@ -5397,7 +5399,7 @@ function loadExample() {
   updatePartB();
   if (EXAMPLE_PARAMS[scenario]) applyExampleParams(EXAMPLE_PARAMS[scenario]);
   updateOverlay();
-  currentExample = scenario; exampleSig = dagSignature(); updateDagInfoBtn();
+  currentExample = scenario; exampleSig = dagSignature(); updateDagInfoBtn(); updateDirectBtn();
 }
 
 // Sets the parameters of an example in step 2 (distributions, intercepts, spreads, edge coefficients).
@@ -5922,7 +5924,7 @@ const DAG_INFO = {
   "rows": [
    [
     "Total effect (admission rate)",
-    "−9.5 percentage points (logit −0.40)",
+    "−0.40 (≈ −9.5 pp)",
     "truth"
    ],
    [
@@ -6547,14 +6549,17 @@ function dagInfoSvg() {
 
 let dagInfoOpen = false;
 function openDagInfo() {
-  const inf = currentExample ? DAG_INFO[currentExample] : null;
+  let inf = currentExample ? DAG_INFO[currentExample] : null;
   if (!inf) return;
+  const vr = DIRECT_SWITCH.has(currentExample) ? DAG_VARIANT[currentExample] : null;   // Standard-Mediationsbeispiele: Text je nach Schalter
+  if (vr) inf = Object.assign({}, inf, hasDirectPath() ? vr.on : vr.off);
   const sect = (title, body) => `<div class="gb-hp-sect">${title}</div><div>${body}</div>`;
   const mark = { truth: ['●', 'var(--a2)'], ok: ['✓', 'var(--a3)'], bad: ['✗', 'var(--warn)'] };
   let html = '';
   if (dagSignature() !== exampleSig) html += `<div class="msg-warn" style="margin-bottom:.7rem;">Note: you have changed the DAG since loading it — the explanation refers to the example in its original state.</div>`;
   html += `<div class="gb-hp-sub" style="margin-top:0;font-size:.95rem;">${inf.title}</div>`;
   html += sect("What is this about?", inf.story);
+  if (vr) html += `<div style="border-left:3px solid var(--a5);padding:.35rem .6rem;margin:.5rem 0 0;font-size:.7rem;color:var(--ink2);">${inf.note}</div>`;
   html += sect("The DAG in a picture", dagInfoSvg() + `<div style="color:var(--ink3);font-size:.62rem;">blue border = exposure (X) · purple border = outcome (Y) · dashed/italic = not measured (latent)</div>`);
   html += sect("The trap", inf.trap);
   if (inf.rows && inf.rows.length) {
@@ -6590,6 +6595,177 @@ window.addEventListener('load', () => setTimeout(() => {
   const k = new URLSearchParams(location.search).get('example'), sel = document.getElementById('exampleSelect');
   if (k && sel && [...sel.options].some(o => o.value === k)) { sel.value = k; loadExample(); }
 }, 0));
+
+// ============================================================
+// SCHALTER „DIREKTER PFAD X → Y“ — vollständige (aus) vs. partielle Mediation (an, Stärke 0,3) bei den Standard-Mediationsbeispielen
+// Die Datensimulation passt sich automatisch an: sie wird aus der Kantentabelle erzeugt, die neue Kante bekommt eine eigene
+// Koeffizientenzeile (hier 0,3 statt des Standards 0,5), im Standardisierungsmodus wird σ neu berechnet.
+// ============================================================
+const DIRECT_SWITCH = new Set(['mediation', 'mediation_confounder', 'serial_mediation', 'parallel_mediation']);
+const DIRECT_COEF = 0.3;
+const DAG_VARIANT = {
+ "mediation": {
+  "off": {
+   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+  },
+  "on": {
+   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + indirect effect 0.25 = 0.55.",
+   "trap": "If you include M in the model you ask: “Does X also act <em>without</em> the detour via M?” The answer is now 0.30 (the direct part), not the total effect 0.55. Reporting that as “the effect of X” hides the route via M (overcontrol).",
+   "rows": [
+    [
+     "Total effect of X on Y (0.30 + 0.25)",
+     "0.55",
+     "truth"
+    ],
+    [
+     "Y ~ X (total)",
+     "0.55",
+     "ok"
+    ],
+    [
+     "Y ~ X + M (direct effect only)",
+     "0.30",
+     "bad"
+    ]
+   ]
+  }
+ },
+ "mediation_confounder": {
+  "off": {
+   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+  },
+  "on": {
+   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = 0.30 + 0.25 = 0.55, direct effect = 0.30.",
+   "trap": "Z creates a spurious link between X and Y and must be controlled. M is the mechanism through which part of X acts: for the total effect (0.55) M must <em>not</em> be in the model, for the direct effect (0.30) you need both.",
+   "rows": [
+    [
+     "Total effect of X on Y",
+     "0.55",
+     "truth"
+    ],
+    [
+     "Naive: Y ~ X",
+     "0.75 (too high)",
+     "bad"
+    ],
+    [
+     "Total, controlling for Z: Y ~ X + Z",
+     "0.55",
+     "ok"
+    ],
+    [
+     "Direct effect (true 0.30), with Z and M",
+     "0.30",
+     "ok"
+    ],
+    [
+     "Direct, but Z forgotten: Y ~ X + M",
+     "0.50 (too high)",
+     "bad"
+    ]
+   ]
+  }
+ },
+ "serial_mediation": {
+  "off": {
+   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+  },
+  "on": {
+   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + indirect effect 0.125 = 0.425.",
+   "trap": "The indirect effect is the product of three individual effects (0.125), plus the direct arrow (0.30). If you control for M1 or M2 you cut the chain and only the direct part remains.",
+   "rows": [
+    [
+     "Total effect of X on Y (0.30 + 0.125)",
+     "0.425",
+     "truth"
+    ],
+    [
+     "Y ~ X (total)",
+     "0.43",
+     "ok"
+    ],
+    [
+     "Y ~ X + M1",
+     "0.30 (direct part only)",
+     "bad"
+    ],
+    [
+     "Y ~ X + M1 + M2",
+     "0.30 (direct part only)",
+     "bad"
+    ]
+   ]
+  }
+ },
+ "parallel_mediation": {
+  "off": {
+   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+  },
+  "on": {
+   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + two indirect effects of 0.25 each = 0.80.",
+   "trap": "All three routes (direct, via M1, via M2) contribute to the total effect. If you control for only one mediator its share is missing; if you control for both, only the direct arrow remains.",
+   "rows": [
+    [
+     "Total effect of X on Y (0.30 + 2 · 0.25)",
+     "0.80",
+     "truth"
+    ],
+    [
+     "Y ~ X (total)",
+     "0.80",
+     "ok"
+    ],
+    [
+     "Y ~ X + M1",
+     "0.55",
+     "bad"
+    ],
+    [
+     "Y ~ X + M1 + M2",
+     "0.30 (direct part only)",
+     "bad"
+    ]
+   ]
+  }
+ }
+};
+function hasDirectPath() {
+  const X = state.exposure, Y = state.outcome;
+  return !!(X && Y && state.edges.some(e => e.from === X && e.to === Y));
+}
+function updateDirectBtn() {
+  const b = document.getElementById('btnDirect'); if (!b) return;
+  const show = !!(currentExample && DIRECT_SWITCH.has(currentExample));
+  b.style.display = show ? '' : 'none';
+  if (show) b.textContent = hasDirectPath() ? "Direct path X → Y: on" : "Direct path X → Y: off";
+}
+function setDirectPath(on) {
+  if (!currentExample || !DIRECT_SWITCH.has(currentExample)) return;
+  const X = state.exposure, Y = state.outcome; if (!X || !Y) return;
+  if (on === hasDirectPath()) { updateDirectBtn(); return; }
+  if (on) state.edges.push({ id: edgeUuid(), from: X, to: Y });
+  else state.edges = state.edges.filter(e => !(e.from === X && e.to === Y));
+  // Mediatoren der Kettenbeispiele nach unten versetzen, damit der Pfeil X → Y nicht über sie hinweg läuft
+  if (currentExample !== 'parallel_mediation') state.nodes.forEach(n => { if (/^M[12]?$/.test(n.name)) n.y += on ? 70 : -70; });
+  state.selectedEdge = null;
+  renderSidebar(); runAnalysis(); drawCanvas(); updatePartB();
+  if (on) {
+    const e = state.edges.find(e => e.from === X && e.to === Y), inp = e && document.querySelector(`[data-edge-coef="${e.id}"]`);
+    if (inp) {
+      inp.value = DIRECT_COEF;
+      if (STD_MODE) {   // Standardisierungsmodus: Koeffizienten zusammen dürfen < 100 % der Varianz von Y erklären — sonst Direktpfad schrittweise verkleinern
+        applyStdMode();
+        const ySd = () => parseFloat((document.querySelector(`[data-nonroot-sd="${Y}"]`) || {}).value);
+        for (const c of [0.2, 0.15, 0.1, 0.05]) { if (ySd() >= 0.2) break; inp.value = c; applyStdMode(); }
+        if (parseFloat(inp.value) < DIRECT_COEF) showToast(`Standardization mode: direct path lowered to ${inp.value} — with 0.3 the coefficients would explain ≥ 100 % of the variance of ${getNodeName(Y)} (σ = 0).`, 'ok');
+      }
+    }
+  }
+  refreshImplCode(); updateOverlay();
+  exampleSig = dagSignature(); updateDirectBtn();
+  if (dagInfoOpen) openDagInfo();
+}
+document.getElementById('btnDirect').addEventListener('click', () => setDirectPath(!hasDirectPath()));
 
 // ============================================================
 // UTILITIES
