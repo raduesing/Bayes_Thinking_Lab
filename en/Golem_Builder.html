@@ -5437,6 +5437,12 @@ function applyExampleParams(spec) {
     const v = spec.coefs[getNodeName(e.from) + '>' + getNodeName(e.to)];
     if (v !== undefined) setVal(`[data-edge-coef="${e.id}"]`, v);
   });
+  // Moderatoren (Interaktion β_int · X · W) an Kanten: 'Von>Nach': [Moderator, β_int]
+  Object.entries(spec.mods || {}).forEach(([key, [mod, bint]]) => {
+    const e = state.edges.find(e => getNodeName(e.from) + '>' + getNodeName(e.to) === key); if (!e) return;
+    const sel = document.querySelector(`[data-edge-mod="${e.id}"]`); if (!sel) return;
+    sel.value = mod; toggleIntInput(sel, e.id); setVal(`[data-edge-int="${e.id}"]`, bint);
+  });
   refreshImplCode();
 }
 
@@ -5452,7 +5458,8 @@ function applyExampleParams(spec) {
 //   2SLS without Region ≈ 4.2 (biased). The generated code only knows simple instruments — the conditional instrument is display only.
 const EXAMPLE_PARAMS = {
   // Parameters of the mosquito-net example (step 2). MosquitoNet is binary and acts linearly (identity link) on Malaria
-  // (risk in %) — β = −15 is therefore exactly the population ATE (no interaction term, no nonlinearity).
+  // (risk in %). The effect is heterogeneous: −15 + (−3.5 · Health). Health has mean 0, so the main effect β = −15 is exactly the ATE;
+  // net users have better health on average → ATT ≈ −16.3, ATU ≈ −13.9 (computed in R with n = 2 million; Heiss 2024: −16.3 / −13.6).
   // Confounding: Income/Temperature/Health affect net use AND malaria, so the naive difference differs from the ATE.
   // With these values (checked in R with n = 200,000): P(net) ≈ .47, mean malaria ≈ 50 %, ≈ 96 % of values in [35, 65],
   // naive difference ≈ −17, adjusted estimate ≈ −15.
@@ -5463,6 +5470,7 @@ const EXAMPLE_PARAMS = {
     coefs: { 'Income>Eligible': 0.8, 'Household>Eligible': 0.2, 'Income>Health': 0.5,
              'Income>MosquitoNet': 0.9, 'Temperature>MosquitoNet': 0.4, 'Household>MosquitoNet': 0.1, 'Eligible>MosquitoNet': 1, 'Health>MosquitoNet': 0.4,
              'MosquitoNet>Malaria': -15, 'Income>Malaria': -2, 'Temperature>Malaria': 1.5, 'Health>Malaria': -1, 'Insecticide>Malaria': -2 },
+    mods: { 'MosquitoNet>Malaria': ['Health', -3.5] },   // Interaktion Netz × Gesundheit (Moderator an der Kante)
   },
   'mbias': {
     nonRoots: { VitaminD: { dist: 'Bernoulli', int: 0 }, Checkups: { dist: 'Poisson', int: 0.8 }, Bone: { dist: 'Normal', int: 1, sd: 0.1 } },
@@ -5856,7 +5864,7 @@ const DAG_INFO = {
  },
  "mosquito": {
   "title": "Mosquito net → Malaria (lecture example)",
-  "story": "Does a mosquito net help against malaria? Eight variables play a role: Income, Temperature, Health, Household (household size), Eligible (the household is eligible for a free net programme), Insecticide, the net (dichotomous) and Malaria (risk in %). The true effect of the net is −15 percentage points, the same for everyone (ATE = ATT = ATU). Income, Temperature and Health are standardized values here (mean 0). On “Insecticide”: the source means the insecticide resistance of the mosquitoes; in the tool it is simplified to the use of insecticides, which lowers the risk. For the DAG this makes no difference, since both act only on malaria.",
+  "story": "Does a mosquito net help against malaria? Eight variables play a role: Income, Temperature, Health, Household (household size), Eligible (the household is eligible for a free net programme), Insecticide, the net (dichotomous) and Malaria (risk in %). The true effect of the net is −15 percentage points, on average (ATE), but not the same for everyone: with better health the net works more strongly (interaction net × health, −3.5 per health point). That is why ATT and ATU differ from the ATE, as in Heiss (2024). Income, Temperature and Health are standardized values here (mean 0). On “Insecticide”: the source means the insecticide resistance of the mosquitoes; in the tool it is simplified to the use of insecticides, which lowers the risk. For the DAG this makes no difference, since both act only on malaria.",
   "trap": "People with higher income and better health are more likely to use a net and fall ill less often anyway; in warmer regions there is more net use <em>and</em> more malaria. This mixes into the comparison net vs. no net. In total <strong>eight</strong> paths between net and malaria are open: the direct path and seven backdoor paths (as in the chapter at r-causal.org).",
   "rows": [
    [
@@ -5865,20 +5873,30 @@ const DAG_INFO = {
     "truth"
    ],
    [
-    "Naive: Malaria ~ net",
-    "−17.1 (too strong)",
+    "True ATT (with net)",
+    "−16.3",
+    "truth"
+   ],
+   [
+    "True ATU (without net)",
+    "−13.9",
+    "truth"
+   ],
+   [
+    "Naive: Malaria ~ Net",
+    "−18.4 (too strong)",
     "bad"
    ],
    [
-    "With {Income, Health, Temperature}",
-    "−15.0",
+    "With {Income, Health, Temperature}, Net × Health",
+    "−15.0 (main effect = ATE)",
     "ok"
    ]
   ],
   "steps": [
    "Count the open paths: besides the direct path Net → Malaria, seven backdoor paths are open, all running through Income, Health or Temperature.",
    "The tool names the minimal set {Income, Health, Temperature}.",
-   "Household and Eligible only affect the net, Insecticide only affects malaria: they are not needed (Insecticide might improve precision). Because the effect is the same for everyone (no interaction term), the coefficient of the dichotomous net is the ATE and at the same time the ATT and ATU."
+   "Household and Eligible only affect the net, Insecticide only affects malaria: they are not needed (Insecticide might improve precision). The effect is heterogeneous (net × health). Health has mean 0, so in the model with the interaction the main effect of the net is the ATE (−15). Net users have better health on average, so the ATT is stronger (−16.3) than the ATU (−13.9). If you leave out the interaction term, the estimate is slightly off (−15.2)."
   ],
   "terms": [
    "confounder",

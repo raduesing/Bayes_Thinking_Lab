@@ -5449,6 +5449,12 @@ function applyExampleParams(spec) {
     const v = spec.coefs[getNodeName(e.from) + '>' + getNodeName(e.to)];
     if (v !== undefined) setVal(`[data-edge-coef="${e.id}"]`, v);
   });
+  // Moderatoren (Interaktion β_int · X · W) an Kanten: 'Von>Nach': [Moderator, β_int]
+  Object.entries(spec.mods || {}).forEach(([key, [mod, bint]]) => {
+    const e = state.edges.find(e => getNodeName(e.from) + '>' + getNodeName(e.to) === key); if (!e) return;
+    const sel = document.querySelector(`[data-edge-mod="${e.id}"]`); if (!sel) return;
+    sel.value = mod; toggleIntInput(sel, e.id); setVal(`[data-edge-int="${e.id}"]`, bint);
+  });
   refreshImplCode();
 }
 
@@ -5464,7 +5470,8 @@ function applyExampleParams(spec) {
 //   2SLS ohne Region ≈ 4,2 (verzerrt). Der erzeugte Code kennt nur einfache Instrumente — das bedingte Instrument wird nur angezeigt.
 const EXAMPLE_PARAMS = {
   // Parameter des Moskitonetz-Beispiels (Schritt 2). Moskitonetz ist dichotom und wirkt linear (identity link) auf Malaria
-  // (%-Risiko) — β = −15 ist daher exakt der ATE in der Population (kein Interaktionsterm, keine Nichtlinearität).
+  // (%-Risiko). Der Effekt ist heterogen: −15 + (−3,5 · Gesundheit). Gesundheit hat den Mittelwert 0, daher ist der Haupteffekt β = −15 exakt der ATE;
+  // wer ein Netz nutzt, hat im Schnitt bessere Gesundheit → ATT ≈ −16,3, ATU ≈ −13,9 (in R mit n = 2 Mio. berechnet; Heiss 2024: −16,3 / −13,6).
   // Konfundierung: Einkommen/Temperatur/Gesundheit beeinflussen Netznutzung UND Malaria; die naive Differenz weicht vom ATE ab.
   // Mit diesen Werten (in R mit n = 200 000 geprüft): P(Netz) ≈ .47, Malaria Ø ≈ 50 %, ≈ 96 % der Werte in [35, 65],
   // naive Differenz ≈ −17, adjustierter Schätzer ≈ −15.
@@ -5475,6 +5482,7 @@ const EXAMPLE_PARAMS = {
     coefs: { 'Einkommen>Geeignet': 0.8, 'Personen>Geeignet': 0.2, 'Einkommen>Gesundheit': 0.5,
              'Einkommen>Moskitonetz': 0.9, 'Temperatur>Moskitonetz': 0.4, 'Personen>Moskitonetz': 0.1, 'Geeignet>Moskitonetz': 1, 'Gesundheit>Moskitonetz': 0.4,
              'Moskitonetz>Malaria': -15, 'Einkommen>Malaria': -2, 'Temperatur>Malaria': 1.5, 'Gesundheit>Malaria': -1, 'Insektizide>Malaria': -2 },
+    mods: { 'Moskitonetz>Malaria': ['Gesundheit', -3.5] },   // Interaktion Netz × Gesundheit (Moderator an der Kante)
   },
   'mbias': {
     nonRoots: { VitaminD: { dist: 'Bernoulli', int: 0 }, Arztbesuche: { dist: 'Poisson', int: 0.8 }, Knochen: { dist: 'Normal', int: 1, sd: 0.1 } },
@@ -5868,7 +5876,7 @@ const DAG_INFO = {
  },
  "mosquito": {
   "title": "Moskitonetz → Malaria (Vorlesungsbeispiel)",
-  "story": "Hilft ein Moskitonetz gegen Malaria? Acht Variablen spielen mit: Einkommen, Temperatur, Gesundheit, Personen (Haushaltsgröße), Geeignet (der Haushalt ist für ein kostenloses Netzprogramm berechtigt), Insektizide, das Netz (dichotom) und Malaria (Risiko in %). Der wahre Effekt des Netzes beträgt −15 Prozentpunkte, für alle gleich (ATE = ATT = ATU). Einkommen, Temperatur und Gesundheit sind hier standardisierte Werte (Mittel 0). Zu „Insektizide“: Die Vorlage meint die Insektizidresistenz der Mücken; im Tool ist es vereinfacht der Einsatz von Insektiziden, der das Risiko senkt. Für den DAG macht das keinen Unterschied, denn beide wirken nur auf Malaria.",
+  "story": "Hilft ein Moskitonetz gegen Malaria? Acht Variablen spielen mit: Einkommen, Temperatur, Gesundheit, Personen (Haushaltsgröße), Geeignet (der Haushalt ist für ein kostenloses Netzprogramm berechtigt), Insektizide, das Netz (dichotom) und Malaria (Risiko in %). Der wahre Effekt des Netzes beträgt −15 Prozentpunkte, im Durchschnitt (ATE), aber nicht für alle gleich: Bei besserer Gesundheit wirkt das Netz stärker (Interaktion Netz × Gesundheit, −3,5 je Gesundheitspunkt). Deshalb unterscheiden sich ATT und ATU vom ATE, wie auch bei Heiss (2024). Einkommen, Temperatur und Gesundheit sind hier standardisierte Werte (Mittel 0). Zu „Insektizide“: Die Vorlage meint die Insektizidresistenz der Mücken; im Tool ist es vereinfacht der Einsatz von Insektiziden, der das Risiko senkt. Für den DAG macht das keinen Unterschied, denn beide wirken nur auf Malaria.",
   "trap": "Wer mehr Einkommen und bessere Gesundheit hat, nutzt eher ein Netz und erkrankt ohnehin seltener; in wärmeren Gebieten gibt es mehr Netznutzung <em>und</em> mehr Malaria. Das mischt sich in den Vergleich Netz vs. kein Netz. Insgesamt sind <strong>acht</strong> Pfade zwischen Netz und Malaria offen: der direkte Pfad und sieben Hintertür-Pfade (so auch im Kapitel bei r-causal.org).",
   "rows": [
    [
@@ -5877,20 +5885,30 @@ const DAG_INFO = {
     "truth"
    ],
    [
+    "Wahrer ATT (mit Netz)",
+    "−16,3",
+    "truth"
+   ],
+   [
+    "Wahrer ATU (ohne Netz)",
+    "−13,9",
+    "truth"
+   ],
+   [
     "Naiv: Malaria ~ Netz",
-    "−17,1 (zu stark)",
+    "−18,4 (zu stark)",
     "bad"
    ],
    [
-    "Mit {Einkommen, Gesundheit, Temperatur}",
-    "−15,0",
+    "Mit {Einkommen, Gesundheit, Temperatur}, Netz × Gesundheit",
+    "−15,0 (Haupteffekt = ATE)",
     "ok"
    ]
   ],
   "steps": [
    "Zähle die offenen Pfade: Neben dem direkten Pfad Netz → Malaria sind sieben Hintertür-Pfade offen, alle laufen über Einkommen, Gesundheit oder Temperatur.",
    "Das Tool nennt das minimale Set {Einkommen, Gesundheit, Temperatur}.",
-   "Personen und Geeignet wirken nur auf das Netz, Insektizide nur auf Malaria: Sie werden nicht gebraucht (Insektizide könnten die Präzision verbessern). Weil der Effekt für alle gleich ist (kein Interaktionsterm), ist der Koeffizient des dichotomen Netzes der ATE und zugleich ATT und ATU."
+   "Personen und Geeignet wirken nur auf das Netz, Insektizide nur auf Malaria: Sie werden nicht gebraucht (Insektizide könnten die Präzision verbessern). Der Effekt ist heterogen (Netz × Gesundheit). Gesundheit hat den Mittelwert 0, daher ist der Haupteffekt des Netzes im Modell mit Interaktion der ATE (−15). Wer ein Netz nutzt, hat im Schnitt bessere Gesundheit, deshalb ist der ATT stärker (−16,3) als der ATU (−13,9). Lässt man den Interaktionsterm weg, liegt der Schätzer etwas daneben (−15,2)."
   ],
   "terms": [
    "confounder",
