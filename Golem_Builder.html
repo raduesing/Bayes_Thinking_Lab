@@ -2233,6 +2233,16 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// Passt die Schrift an: lange Knotennamen werden zuerst schrittweise verkleinert (bis 10 px) und erst dann mit „…“ gekürzt
+function fitCanvasLabel(ctx, text, maxWidth) {
+  const base = ctx.font, m = base.match(/(\d+(?:\.\d+)?)px/);
+  if (m) for (let px = parseFloat(m[1]); px >= 10; px -= 0.5) {
+    ctx.font = base.replace(/(\d+(?:\.\d+)?)px/, px + 'px');
+    if (ctx.measureText(text).width <= maxWidth) return text;
+  }
+  return truncateCanvasLabel(ctx, text, maxWidth);
+}
+
 function truncateCanvasLabel(ctx, text, maxWidth) {
   if (ctx.measureText(text).width <= maxWidth) return text;
   let lo = 0, hi = text.length;
@@ -2411,7 +2421,7 @@ function drawCanvas() {
     ctx.fillStyle = isLatent ? ink3 : ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const label = truncateCanvasLabel(ctx, node.name, NODE_W - 12);
+    const label = fitCanvasLabel(ctx, node.name, NODE_W - 12);
     ctx.fillText(label, x + NODE_W/2, y + NODE_H/2);
 
     if (state.checkMode && state.userAdj.has(node.id)) {
@@ -5357,7 +5367,7 @@ function loadExample() {
   } else if (scenario === 'haunted') {
     // McElreath (2020), S. 180: G→P, G→C, P→C, U(latent)→P, U→C — P ist Collider von G und U
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const g = mk('Grosseltern', -180, -70), p = mk('Eltern', 40, -70), u = mk('Viertel', 190, 10, true), c = mk('Kinder', -70, 80);
+    const g = mk('Grosseltern', -160, -70), p = mk('Eltern', 60, -70), u = mk('Viertel', 230, 5, true), c = mk('Kinder', 60, 80);
     [[g, p], [g, c], [p, c], [u, p], [u, c]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = g; state.outcome = c;
     showToast('Haunted DAG: Eltern ist ein Collider — der direkte Effekt der Grosseltern ist nicht identifizierbar', 'ok');
@@ -7527,7 +7537,7 @@ function exportAPA() {
     ec.fillStyle = BLACK;
     ec.textAlign = 'center';
     ec.textBaseline = 'middle';
-    const label = truncateCanvasLabel(ec, node.name, NODE_W - 12);
+    const label = fitCanvasLabel(ec, node.name, NODE_W - 12);
     ec.fillText(label, x + NODE_W/2, y + NODE_H/2);
 
     if (isExposure) {
