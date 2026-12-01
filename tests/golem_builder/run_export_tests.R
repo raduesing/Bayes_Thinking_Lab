@@ -58,8 +58,10 @@ path_nodes <- function(coefs, X, Y) {              # alle Knoten auf gerichteten
     for (e in ed) if (e[1] == v && !(e[2] %in% path)) walk(e[2], c(path, e[2])) }
   walk(X, character()); unique(found) }
 
+BRMS_CHAINS <- as.integer(Sys.getenv("BRMS_CHAINS", "2")); BRMS_ITER <- as.integer(Sys.getenv("BRMS_ITER", "1500")); BRMS_CORES <- as.integer(Sys.getenv("BRMS_CORES", "2"))
 BRMS_TAGS <- c("confounder/total", "confounder[X=Bernoulli,Y=Poisson]/total", "mosquito/total", "mediation_confounder/total",
-               "serial_mediation/total", "iv/total", "iv[X=Bernoulli]/total", "frontdoor/total")
+               "serial_mediation/total", "iv/total", "iv[X=Bernoulli]/total", "frontdoor/total", "frontdoor_conf/total", "cond_iv/total")
+if (nzchar(Sys.getenv("BRMS_ONLY"))) BRMS_TAGS <- strsplit(Sys.getenv("BRMS_ONLY"), ",", fixed = TRUE)[[1]]   # z. B. BRMS_ONLY="cond_iv/total,haunted/total"
 fails <- 0; checked <- 0; notchecked <- character(); lines <- character()
 fail <- function(tag, msg) { fails <<- fails + 1; lines <<- c(lines, sprintf("  FAIL %-44s %s", tag, msg)) }
 
@@ -97,8 +99,8 @@ for (rec in R$results) {
     getx <- function(fit) { cf <- coef(summary(fit))$cond; r <- grep(paste0("^", X, "1?$"), rownames(cf), value = TRUE)[1]; cf[r, 1:2] }
     est <- se <- NA; what <- NULL
     if (exists("fd_effect_freq", e)) { what <- "Front-Door"; est <- unname(get("fd_effect_freq", e)); truth <- total_effect(coefs, X, Y)
-      b1 <- unname(get("beta_X_M", e)); b2 <- unname(get("beta_M_Y", e)); se <- 0.1 * max(abs(b1 * b2), .25) + 0.05 }
-    else if (exists("fit_iv_freq", e)) { what <- "IV (ivreg)"; cf <- coef(summary(get("fit_iv_freq", e))); r <- grep(paste0("^", X, "1?$"), rownames(cf))[1]
+      se <- if (exists("beta_X_M", e)) 0.1 * max(abs(unname(get("beta_X_M", e)) * unname(get("beta_M_Y", e))), .25) + 0.05 else 0.03 * abs(truth) + 0.05 }   # Mengenebene: Summe aᵢ·bᵢ
+    else if (exists("fit_iv_freq", e) || exists("fit_iv_cond", e)) { what <- if (exists("fit_iv_cond", e)) "IV bedingt (ivreg)" else "IV (ivreg)"; cf <- coef(summary(get(if (exists("fit_iv_cond", e)) "fit_iv_cond" else "fit_iv_freq", e))); r <- grep(paste0("^", X, "1?$"), rownames(cf))[1]
       est <- cf[r, 1]; se <- cf[r, 2]; truth <- total_effect(coefs, X, Y) }
     else if (exists("fit_tmb", e)) { what <- "glmmTMB"; v <- getx(get("fit_tmb", e)); est <- v[[1]]; se <- v[[2]] }
     if (is.null(what)) { notchecked <- c(notchecked, paste0(tag, ": kein auswertbares Objekt im TMB-Code")) }
@@ -114,10 +116,9 @@ for (rec in R$results) {
   # 3b. brms-Code real fitten (nur --brms, nur ausgewählte Fälle): Posterior-Mittel vs. wahrer Effekt
   if (do_brms && tag %in% BRMS_TAGS) {
     code <- rec$codes$brms
-    code <- sub("chains = 4, iter = 2000, warmup = 1000, cores = 4", "chains = 2, iter = 800, warmup = 400, cores = 2, refresh = 0, silent = 2", code, fixed = TRUE)
-    code <- sub("chains = 4, iter = 2000
-", "chains = 2, iter = 800, warmup = 400, cores = 2, refresh = 0, silent = 2
-", code, fixed = TRUE)
+    samp <- sprintf("chains = %d, iter = %d, warmup = %d, cores = %d, refresh = 0, silent = 2", BRMS_CHAINS, BRMS_ITER, BRMS_ITER %/% 2, BRMS_CORES)
+    code <- sub("chains = 4, iter = 2000, warmup = 1000, cores = 4", samp, code, fixed = TRUE)
+    code <- sub("chains = 4, iter = 2000\n", paste0(samp, "\n"), code, fixed = TRUE)
     env4 <- new.env(parent = globalenv()); assign("dat", dat, env4)
     bm <- run_code(code, env4)
     if (!is.null(bm$err)) fail(tag, paste0("brms-Code: ", substr(bm$err, 1, 160)))
@@ -127,9 +128,13 @@ for (rec in R$results) {
       if (exists("total_effect", e4) && length(get("total_effect", e4)) > 10) { what_b <- "brms (Mediation)"; te <- get("total_effect", e4); est_b <- mean(te); se_b <- sd(te) }
       else if (exists("fit_iv_bayes", e4)) { what_b <- "brms (IV, rescor)"; v <- pick(brms::fixef(get("fit_iv_bayes", e4)), paste0("^", Y, "_", X, "(Num|1)?$")); est_b <- v[[1]]; se_b <- v[[2]] }
       else if (exists("fit_brms", e4)) { what_b <- "brms"; v <- pick(brms::fixef(get("fit_brms", e4)), paste0("^", X, "1?$")); est_b <- v[[1]]; se_b <- v[[2]]; if (!ident) what_b <- NULL }
+      fit_obj <- NULL; for (nm in c("fit_iv_bayes", "fit_frontdoor", "fit_mediation", "fit_brms")) if (is.null(fit_obj) && exists(nm, e4)) fit_obj <- get(nm, e4)
+      rh_b <- if (!is.null(fit_obj)) tryCatch(max(brms::rhat(fit_obj), na.rm = TRUE), error = function(e) NA_real_) else NA_real_
       if (is.null(what_b)) notchecked <- c(notchecked, paste0(tag, ": brms-Fit ohne auswertbares Objekt/Sollwert"))
+      else if (is.na(rh_b) || rh_b > 1.05) fail(tag, sprintf("%s: Sampler nicht konvergiert (max Rhat %s) — Schätzer %.3f, SD %.3f", what_b, format(rh_b), est_b, se_b))
+      else if (se_b > max(0.5 * abs(truth_t), 0.5)) fail(tag, sprintf("%s: Posterior-SD %.3f unplausibel groß (wahr %.3f) — Modell schlecht identifiziert/gemischt", what_b, se_b, truth_t))
       else if (abs(est_b - truth_t) > 4 * se_b + 0.02) fail(tag, sprintf("%s: Posterior-Mittel %.3f vs. wahr %.3f (SD %.3f)", what_b, est_b, truth_t, se_b))
-      else lines <- c(lines, sprintf("  ok   %-44s %s: Posterior %.3f, wahr %.3f (SD %.3f)", tag, what_b, est_b, truth_t, se_b)) }
+      else lines <- c(lines, sprintf("  ok   %-44s %s: Posterior %.3f, wahr %.3f (SD %.3f, Rhat %.3f)", tag, what_b, est_b, truth_t, se_b, rh_b)) }
   }
   # 3c. Power-Code mit kleinem N_sim ausführen: Fehler in den Fits werden dort per tryCatch zu NA verschluckt → NaN-Prüfung
   if (do_power) {
@@ -140,7 +145,10 @@ for (rec in R$results) {
     else {
       if (length(pw$warns)) fail(tag, paste0("Power-Code Warnung: ", substr(pw$warns[1], 1, 140)))
       if (any(grepl("NaN|NA%", pw$out))) fail(tag, paste0("Power-Code liefert NaN/NA (alle Fits in einem Test fehlgeschlagen): ", paste(grep("NaN|NA%", pw$out, value = TRUE)[1])))
-      if (!any(grepl("Power|power", pw$out))) fail(tag, "Power-Code gab keine Power-Zeile aus") } }
+      if (!any(grepl("Power|power", pw$out))) fail(tag, "Power-Code gab keine Power-Zeile aus")
+      # Direkter Effekt nicht identifizierbar (dagitty) und Mediator vorhanden -> kein "Power" für den direkten Effekt ausgeben
+      if (rec$effect == "direct" && exists("ident", inherits = FALSE) && !ident && !grepl("NICHT IDENTIFIZIERBAR (kein", rec$codes$power, fixed = TRUE) && grepl("Power (Wald, direkt-Effekt)", rec$codes$power, fixed = TRUE))
+        fail(tag, "Power-Code rechnet Power für einen nicht identifizierbaren direkten Effekt") } }
   # 4. Implikationstests: ausführen; auf konsistenten Daten darf nichts als verletzt gelten
   env2 <- new.env(parent = globalenv()); assign("dat", dat, env2)
   im <- run_code(rec$codes$impl, env2)

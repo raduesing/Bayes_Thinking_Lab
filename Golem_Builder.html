@@ -170,6 +170,7 @@ main { padding: 1.2rem 1.2rem 2rem; max-width: 1400px; margin: 0 auto; }
 .btn-green:hover { filter: brightness(1.1); }
 .btn-example { background: var(--a5); border-color: var(--a5); color: #fff; font-size: .75rem; }
 .btn-example:hover { filter: brightness(1.1); }
+.btn-example:disabled { opacity: .4; cursor: not-allowed; filter: none; }
 
 .node-list { display: flex; flex-direction: column; gap: .3rem; }
 
@@ -691,6 +692,15 @@ canvas {
   animation: gb-scaleIn .18s ease-out;
 }
 #gb-help-panel.open { display: flex; }
+/* Pop-up „Infos zum DAG“: gleiche Optik wie das Hilfe-Panel */
+#gb-info-backdrop { display: none; position: fixed; inset: 0; z-index: 499; background: rgba(0,0,0,.45); animation: gb-fadeIn .15s ease-out; }
+#gb-info-backdrop.open { display: block; }
+#gb-info-panel {
+  display: none; position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(760px, 92vw); max-height: 86vh;
+  z-index: 500; flex-direction: column; background: var(--paper); border: 1.5px solid var(--border);
+  box-shadow: 4px 4px 0 rgba(0,0,0,.14); animation: gb-scaleIn .18s ease-out;
+}
+#gb-info-panel.open { display: flex; }
 .gb-hp-head {
   display: flex; justify-content: space-between; align-items: center;
   padding: .55rem .9rem; border-bottom: 1px solid var(--grid);
@@ -725,6 +735,7 @@ canvas {
 .gb-hp-body ul { padding-left: .1rem; }
 .gb-hp-body li { list-style: none; padding: .08rem 0; }
 .gb-hp-body li::before { content: '·'; color: var(--a6); margin-right: .4rem; }
+.gb-hp-body ol li::before { content: none; }
 .gb-legend-row {
   display: flex; align-items: center; gap: .5rem;
   padding: .15rem 0; font-size: .65rem;
@@ -806,8 +817,13 @@ canvas {
         <option value="collider_desc">Collider-Nachkomme: Training → Leistung (Kader, Sponsor)</option>
         <option value="med_outcome_conf">Mediator-Outcome-Confounder: Bewegung → Blutdruck (Alter)</option>
         <option value="cond_iv">Bedingtes Instrument: Bildung → Einkommen (Distanz | Region)</option>
+        <option value="frontdoor_conf">Front Door (Menge): Rauchen → Zellschaden (Teer, Nikotin)</option>
+        <option value="haunted">Haunted DAG: Grosseltern → Kinder (Viertel latent)</option>
+        <option value="tworoads">Two roads: Bewegung → Blutdruck (Club als Collider)</option>
+        <option value="waffles">Backdoor waffles: WaffleHouse → Scheidung (Suedstaat)</option>
       </select>
       <button class="btn btn-example" id="btnExample">Laden</button>
+      <button class="btn btn-example" id="btnDagInfo" type="button" disabled title="Zuerst ein Beispiel laden" style="background:var(--a6);border-color:var(--a6);">ℹ Infos zum DAG</button>
     </div>
   </div>
 
@@ -1249,6 +1265,7 @@ const state = {
   checkOpenEdges: new Set(),
 };
 
+let currentExample = null, exampleSig = '';   // geladenes Beispiel (für „Infos zum DAG“) und sein Originalzustand
 let nodeCounter = 0;
 function uuid() { return 'n' + (++nodeCounter) + '_' + Math.random().toString(36).slice(2,7); }
 function edgeUuid() { return 'e' + Math.random().toString(36).slice(2,9); }
@@ -1824,6 +1841,221 @@ function findFrontDoorSets() {
 function frontDoorSetsToShow() {
   if (!state.exposure || !state.outcome) return [];
   return detectFrontDoor().mediators.length > 0 ? [] : findFrontDoorSets();
+}
+
+// ============================================================
+// Schätzer-Code für zwei Fälle, die zuvor nur ANGEZEIGT wurden (Anzeige):
+//  - bedingte Instrumente Z | W  (W muss in BEIDEN Stufen adjustiert werden)
+//  - Front-Door-Mengen auf Mengenebene (Mediatoren dürfen untereinander verbunden oder gemeinsam konfundiert sein)
+// Beides nur, wenn Backdoor-Adjustierung unmöglich ist (latenter Confounder) und kein einfacheres Verfahren greift.
+// Verifiziert in tests/golem_builder (simulierter Effekt vs. Schätzer, auch mit echten brms-Fits).
+// ============================================================
+function conditionalIVsForCode() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return [];
+  const adj = findAdjustmentSets();
+  if (!adj || adj.unblockableLatentPaths.length === 0) return [];
+  if (detectInstruments().length > 0) return [];          // einfaches Instrument hat Vorrang
+  const seen = new Set(), out = [];
+  conditionalInstrumentsToShow().forEach(c => {
+    const key = c.z + '|' + [...c.W].sort().join(',');
+    if (!seen.has(key)) { seen.add(key); out.push(c); }
+  });
+  return out.slice(0, 3);
+}
+
+// Front-Door-Menge, für die Schätzer-Code erzeugt wird: Mengenebene, nur wenn detectFrontDoor() nichts findet und alle
+// Gleichungen (Mediatoren + Outcome) normalverteilt sind (Summe aᵢ·bᵢ gilt exakt nur bei identity link).
+function frontDoorSetForCode() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return null;
+  const adj = findAdjustmentSets();
+  if (!adj || adj.unblockableLatentPaths.length === 0) return null;
+  if (detectFrontDoor().mediators.length > 0) return null;
+  const ok = findFrontDoorSets().find(Z => [...Z, Y].every(id => nodeGlmmFamily(id) === 'gaussian()'));
+  return ok ? topologicalSort(ok) : null;
+}
+
+function tmbCondIVLines(condIVs, xName, yName, glmmFamily) {
+  const lines = [];
+  condIVs.forEach((c, i) => {
+    const sfx = i === 0 ? '' : '_' + (i + 1);
+    const zName = getNodeName(c.z), wNames = c.W.map(getNodeName), wStr = wNames.join(' + ');
+    lines.push(
+      '',
+      '# ============================================================',
+      `# BEDINGTES INSTRUMENT — Frequentistisch  (${zName} | ${wNames.join(', ')})`,
+      `# ${zName} ist nur gegeben ${wNames.join(', ')} ein gültiges Instrument: W muss in BEIDEN Stufen adjustiert werden.`,
+      '# Quelle: Angrist & Pischke (2009); Card (1995) — siehe "Bedingte Instrumente" im DAG-Panel',
+      '# ============================================================',
+      '',
+      '# Option A: ivreg() — Two-Stage Least Squares (empfohlen für lineares IV)',
+      'library(AER)',
+      `fit_iv_cond${sfx} <- ivreg(${yName} ~ ${xName} + ${wStr} | ${zName} + ${wStr}, data = dat)`,
+      `summary(fit_iv_cond${sfx}, diagnostics = TRUE)`,
+      '',
+      '# Option B: manuelles 2SLS mit glmmTMB (für GLM-Verteilungen)',
+      'library(glmmTMB)',
+      `fit_iv_cond${sfx}_s1 <- glmmTMB(${xName} ~ ${zName} + ${wStr}, data = dat, family = gaussian())`,
+      `dat$${xName}_hat${sfx} <- fitted(fit_iv_cond${sfx}_s1)   # X̂ enthält nur die von ${zName} (gegeben W) erklärte Variation`,
+      `fit_iv_cond${sfx}_s2 <- glmmTMB(${yName} ~ ${xName}_hat${sfx} + ${wStr}, data = dat, family = ${glmmFamily})`,
+      `summary(fit_iv_cond${sfx}_s2)`,
+      '# ACHTUNG: Standardfehler aus Stufe 2 sind zu klein (2SLS-Problem). Für korrekte SEs: ivreg() verwenden oder Bootstrap.',
+      `iv_effect_cond${sfx} <- fixef(fit_iv_cond${sfx}_s2)$cond["${xName}_hat${sfx}"]`,
+      `cat("IV-Schätzer (bedingt, 2SLS) für ${xName}→${yName}: ", iv_effect_cond${sfx}, "\\n")`,
+      '',
+      '# Zum Vergleich: naiver Schätzer (nur für W adjustiert — weiterhin durch U verzerrt)',
+      `fit_naive_cond${sfx} <- glmmTMB(${yName} ~ ${xName} + ${wStr}, data = dat, family = ${glmmFamily})`,
+      `cat("Naiver Schätzer (verzerrt): ", fixef(fit_naive_cond${sfx})$cond["${expCoef(xName)}"], "\\n")`
+    );
+  });
+  return lines;
+}
+
+function tmbFDSetLines(Z, xName, yName) {
+  const zN = Z.map(getNodeName), xc = expCoef(xName), zStr = zN.join(' + ');
+  const lines = [
+    '',
+    '# ============================================================',
+    `# FRONT DOOR ADJUSTMENT — Frequentistisch (Mengenebene: {${zN.join(', ')}})`,
+    '# Quelle: Pearl (2009) Causality, Kap. 3.3',
+    '# ============================================================',
+    '',
+    '# Das Front-Door-Kriterium gilt hier für die MENGE: die Mediatoren dürfen sich gegenseitig beeinflussen oder',
+    '# gemeinsam durch eine unbeobachtete Variable konfundiert sein. Bei normalverteilten Gleichungen (identity link) gilt:',
+    '#   Effekt = Σ aᵢ · bᵢ     aᵢ = Gesamteffekt von X auf Zᵢ (Zᵢ ~ X, schließt Wege über andere Zⱼ ein)',
+    `#                           bᵢ = Koeffizient von Zᵢ in  ${yName} ~ ${zStr} + ${xName}  (X blockt alle Backdoor-Pfade von Z zu Y)`,
+    'library(glmmTMB)',
+    '',
+  ];
+  zN.forEach(m => {
+    lines.push(`fit_fdz_${m} <- glmmTMB(${m} ~ ${xName}, data = dat, family = gaussian())`,
+      `a_${m} <- fixef(fit_fdz_${m})$cond["${xc}"]`,
+      `cat("Schritt 1 — ${xName}→${m} (gesamt): ", a_${m}, "\\n")`, '');
+  });
+  lines.push(`fit_fdy <- glmmTMB(${yName} ~ ${zStr} + ${xName}, data = dat, family = gaussian())`);
+  zN.forEach(m => lines.push(`b_${m} <- fixef(fit_fdy)$cond["${m}"]`, `cat("Schritt 2 — ${m}→${yName}: ", b_${m}, "\\n")`));
+  lines.push('',
+    `# Kausaler Gesamteffekt = ${zN.map(m => `a_${m} × b_${m}`).join(' + ')}`,
+    `fd_effect_freq <- ${zN.map(m => `a_${m} * b_${m}`).join(' + ')}`,
+    `cat("Front Door Effekt ${xName}→${yName}: ", fd_effect_freq, "\\n")`,
+    '',
+    '# Zum Vergleich: naiver Schätzer (verzerrt wegen U)',
+    `fit_naive_fd <- glmmTMB(${yName} ~ ${xName}, data = dat, family = gaussian())`,
+    `cat("Naiver Schätzer (verzerrt wegen U): ", fixef(fit_naive_fd)$cond["${xc}"], "\\n")`);
+  return lines;
+}
+
+function brmsCondIVLines(condIVs, xName, yName) {
+  const xv = expCoef(xName) !== xName ? `${xName}Num` : xName;   // binäre Exposition: numerische 0/1-Kopie (siehe einfaches Instrument)
+  const lines = [];
+  condIVs.forEach((c, i) => {
+    const sfx = i === 0 ? '' : '_' + (i + 1);
+    const zName = getNodeName(c.z), wNames = c.W.map(getNodeName), wStr = wNames.join(' + ');
+    if (i > 0) lines.push('');
+    lines.push(
+      `# BEDINGTES INSTRUMENT — Bayesianisches joint model (McElreath SR 2020, Kap. 15)`,
+      `# Instrument: ${zName} | ${wNames.join(', ')} — ${zName} ist nur gegeben W gültig, deshalb steht W in BEIDEN Gleichungen.`,
+      '# Beide Gleichungen gemeinsam geschätzt (Seemingly Unrelated Regressions); rescor = TRUE fängt unbeobachtete Confounder (U) ab.',
+      `# b_${yName}_${xv} ist der kausale Effekt von ${xName} auf ${yName}, korrekt trotz U; rho = rescor__${xv}__${yName}.`,
+      '');
+    if (i === 0) {
+      if (expCoef(xName) !== xName) lines.push(`dat$${xName}Num <- as.numeric(as.character(dat$${xName}))  # 0/1 numerisch: brms-gaussian erlaubt keine Faktor-Antwort`);
+      lines.push('library(brms)');
+    }
+    lines.push(
+      `bf_${xName}${sfx} <- bf(${xv} ~ ${zName} + ${wStr})`,
+      `bf_${yName}${sfx} <- bf(${yName} ~ ${xv} + ${wStr})`,
+      '',
+      `fit_iv_bayes${sfx} <- brm(`,
+      `  mvbf(bf_${xName}${sfx}, bf_${yName}${sfx}, rescor = TRUE),`,
+      '  data = dat,',
+      '  # prior = c()  # Bitte Priors selbst festlegen (empfohlen!).',
+      '  chains = 4, iter = 2000',
+      ')',
+      `# Kausaler Effekt ${xName}→${yName}: fixef(fit_iv_bayes${sfx})["${yName}_${xv}",]`);
+  });
+  return lines;
+}
+
+function brmsFDSetLines(Z, xName, yName) {
+  const zN = Z.map(getNodeName), xc = expCoef(xName), zStr = zN.join(' + ');
+  const lines = [
+    `# FRONT DOOR ADJUSTMENT — Bayesianisches joint model (Pearl 2009, Kap. 3.3), Mengenebene: {${zN.join(', ')}}`,
+    '# Das Kriterium gilt für die MENGE: die Mediatoren dürfen sich gegenseitig beeinflussen oder gemeinsam durch eine',
+    '# unbeobachtete Variable konfundiert sein. Bei normalverteilten Gleichungen (identity link) gilt: Effekt = Σ aᵢ · bᵢ',
+    `# mit aᵢ = Gesamteffekt von ${xName} auf Zᵢ (Zᵢ ~ ${xName}) und bᵢ = Koeffizient von Zᵢ in ${yName} ~ ${zStr} + ${xName}.`,
+    '# rescor = FALSE: mvbf() erlaubt nur EIN gemeinsames rescor für alle Antwortpaare; die Produktformel setzt getrennte Gleichungen voraus.',
+    '# b_' + yName + '_' + xName + ' wird mitgeschätzt, ist aber durch U KONFUNDIERT und nicht interpretierbar.',
+    '',
+    'library(brms)',
+  ];
+  zN.forEach(m => lines.push(`bf_${m} <- bf(${m} ~ 1 + ${xName})`));
+  lines.push(`bf_${yName} <- bf(${yName} ~ 1 + ${xName} + ${zStr})`, '',
+    'fit_frontdoor <- brm(',
+    `  mvbf(${zN.map(m => 'bf_' + m).join(', ')}, bf_${yName}, rescor = FALSE),`,
+    '  data = dat,',
+    '  # prior = c()  # Bitte Priors selbst festlegen (empfohlen!).',
+    '  chains = 4, iter = 2000, warmup = 1000, cores = 4, seed = 42',
+    ')',
+    '',
+    'library(posterior)',
+    'draws <- as_draws_df(fit_frontdoor)',
+    `total_effect <- ${zN.map(m => `draws$b_${m}_${xc} * draws$b_${yName}_${m}`).join(' + ')}`,
+    `cat("Front Door Effekt ${xName}→${yName}: ", mean(total_effect), " 89% CrI: [", quantile(total_effect, 0.055), ",", quantile(total_effect, 0.945), "]\\n")`,
+    '',
+    '# Zum Vergleich: naiver (verzerrter) Schätzer',
+    `fit_naive <- lm(${yName} ~ ${xName}, data = dat)`,
+    `cat("Naiver Schätzer: ", coef(fit_naive)["${xc}"], "\\n")`);
+  return lines;
+}
+
+function generateFDSetPowerCode(X, Y, Z) {
+  const xName = getNodeName(X), yName = getNodeName(Y), zN = Z.map(getNodeName), zStr = zN.join(' + ');
+  const n = document.getElementById('simN').value || 200;
+  const xIsRoot = getParents(X).length === 0;
+  const xIsBernoulli = (xIsRoot ? getRootDist(X).dist : getNonRootDist(X)) === 'Bernoulli';
+  const xc = xIsBernoulli ? `${xName}1` : xName;   // Bernoulli-Exposition wird als Faktor kodiert → Koeffizient "<X>1"
+  const lines = [
+    '# ============================================================',
+    '# POWER-SIMULATION (Golem Builder) — Monte-Carlo-Poweranalyse',
+    `# ${xName} → ${yName}: FRONT-DOOR-Schätzer auf Mengenebene, Z = {${zN.join(', ')}}`,
+    '# U (latent) konfundiert X und Y; die Mediatoren dürfen untereinander verbunden/konfundiert sein.',
+    '# Effekt = Σ aᵢ · bᵢ (nur bei normalverteilten Gleichungen exakt). Ein Pfad i gilt als entdeckt, wenn aᵢ UND bᵢ',
+    '# signifikant sind (Joint-Significance, MacKinnon et al. 2002); "gesamt" = mindestens ein Pfad entdeckt.',
+    '# Hinweis: N_sim=500 Wiederholungen können je nach Modellkomplexität einige Minuten dauern.',
+    '# ============================================================',
+    '',
+    'library(glmmTMB)',
+    '',
+    'N_sim <- 500   # Anzahl Simulations-Durchläufe (500–1000 empfohlen)',
+    'alpha <- 0.05',
+    `n <- ${n}`,
+    '',
+    'sim_data_one <- function(sim_seed) {',
+    '  set.seed(sim_seed)',
+  ];
+  buildNodeSimLines().forEach(l => lines.push(l ? '  ' + l : ''));
+  lines.push('  return(dat)', '}', '',
+    `mediatoren <- c(${zN.map(m => '"' + m + '"').join(', ')})`,
+    'fit_and_test_fd <- function(sim_seed) {',
+    '  d <- sim_data_one(sim_seed)',
+    '  tryCatch({',
+    '    p_a <- sapply(mediatoren, function(m) {',
+    `      fit <- glmmTMB(reformulate("${xName}", response = m), data = d, family = gaussian())`,
+    `      coef(summary(fit))$cond["${xc}", "Pr(>|z|)"]`,
+    '    })',
+    `    fit_y <- glmmTMB(${yName} ~ ${zStr} + ${xName}, data = d, family = gaussian())`,
+    '    p_b <- coef(summary(fit_y))$cond[mediatoren, "Pr(>|z|)"]',
+    '    p_a < alpha & p_b < alpha',
+    '  }, error = function(e) rep(NA, length(mediatoren)))',
+    '}',
+    'res <- do.call(rbind, lapply(seq_len(N_sim), fit_and_test_fd))',
+    'power_pfade <- colMeans(res, na.rm = TRUE)',
+    'for (i in seq_along(mediatoren)) cat(sprintf("Power (Joint-Significance, Pfad %s): %.1f%%\\n", mediatoren[i], power_pfade[i] * 100))',
+    'power_fd <- mean(apply(res, 1, any), na.rm = TRUE)',
+    `cat(sprintf("Power (Front-Door-Effekt ${xName}→${yName}, mindestens ein Pfad): %.1f%%\\n", power_fd * 100))`);
+  return lines.join('\n');
 }
 
 function getEffectType() {
@@ -2642,6 +2874,7 @@ function runAnalysis() {
   const instruments = detectInstruments();
   const { mediators: frontDoorMediators, topology: fdTopology } = detectFrontDoor();
   const fdSets = frontDoorSetsToShow();
+  const condCodeList = conditionalIVsForCode(), fdCodeZ = frontDoorSetForCode();   // Fälle, für die R-Code erzeugt wird
 
   // Update sidebar analysis summary
   document.getElementById('sidebarAnalysisWrap').style.display = 'block';
@@ -2658,7 +2891,7 @@ function runAnalysis() {
     summaryHtml += `<div class="msg-ok">Front Door (${fdTypeLabel}): ${frontDoorMediators.map(id=>escHtml(getNodeName(id))).join(', ')} → Front Door Adjustment möglich${minimal.length > 0 ? ' (hier nicht nötig: Backdoor-Adjustierung genügt)' : ''}</div>`;
   }
   if (fdSets.length > 0) {
-    summaryHtml += `<div class="msg-ok">Front Door (nur Anzeige): ${fdSets.map(Z => '{' + Z.map(id=>escHtml(getNodeName(id))).join(', ') + '}').join(' · ')} erfüllt das Front-Door-Kriterium${minimal.length > 0 ? ' (hier nicht nötig: Backdoor-Adjustierung genügt)' : ''} — dafür erzeugt das Tool keinen R-Code</div>`;
+    summaryHtml += `<div class="msg-ok">Front Door (Mengenebene): ${fdSets.map(Z => '{' + Z.map(id=>escHtml(getNodeName(id))).join(', ') + '}').join(' · ')} erfüllt das Front-Door-Kriterium${minimal.length > 0 ? ' (hier nicht nötig: Backdoor-Adjustierung genügt)' : ''}${minimal.length > 0 ? '' : (fdCodeZ ? ' — R-Code (glmmTMB, brms, Power) wird erzeugt' : ' — dafür erzeugt das Tool keinen R-Code (nur bei normalverteilten Mediatoren und Outcome)')}</div>`;
   }
   if (result.unblockableLatentPaths && result.unblockableLatentPaths.length > 0) {
     const latentNames = [...result.latentIds].map(id=>escHtml(getNodeName(id))).join(', ');
@@ -2690,7 +2923,7 @@ function runAnalysis() {
     if (latMed.length) summaryHtml += `<div class="msg-warn">⚠ Latenter Mediator [${latMed.map(escHtml).join(', ')}] auf einem kausalen Pfad: nicht beobachtbar, daher nicht adjustier- oder modellierbar — eine Zerlegung in direkten/indirekten Effekt ist so nicht möglich.</div>`; }
   const condInstr = conditionalInstrumentsToShow();
   if (condInstr.length > 0) {
-    summaryHtml += `<div class="msg-ok">Bedingte${condInstr.length > 1 ? '' : 's'} Instrument${condInstr.length > 1 ? 'e' : ''} (nur Anzeige): ${condInstr.map(c => escHtml(getNodeName(c.z)) + ' | ' + c.W.map(w => escHtml(getNodeName(w))).join(', ')).join(' · ')}</div>`;
+    summaryHtml += `<div class="msg-ok">Bedingte${condInstr.length > 1 ? '' : 's'} Instrument${condInstr.length > 1 ? 'e' : ''} (${condCodeList.length > 0 ? 'R-Code wird erzeugt' : 'nur Anzeige'}): ${condInstr.map(c => escHtml(getNodeName(c.z)) + ' | ' + c.W.map(w => escHtml(getNodeName(w))).join(', ')).join(' · ')}</div>`;
   }
   summaryEl.innerHTML = summaryHtml;
 
@@ -2831,12 +3064,12 @@ function runAnalysis() {
   if (condInstr.length > 0) {
     const xName = escHtml(getNodeName(X)), yName = escHtml(getNodeName(Y));
     specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a6);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a6);line-height:1.6;">
-      <strong>Bedingte Instrumente (nur Anzeige):</strong><br>
+      <strong>Bedingte Instrumente${condCodeList.length > 0 ? '' : ' (nur Anzeige)'}:</strong><br>
       ${condInstr.map(c => `${escHtml(getNodeName(c.z))} | ${c.W.map(w => escHtml(getNodeName(w))).join(', ')}`).join('<br>')}<br>
       <span style="color:var(--ink3);">„Z | W“ heißt: Z ist für ${xName}→${yName} nur dann ein gültiges Instrument, wenn zusätzlich für W adjustiert wird
       (bei einer IV-Schätzung in beiden Stufen). Berechnet wie dagitty::instrumentalVariables(); dort werden nur „ancestral instruments“ aufgeführt,
       nicht zwingend alle gültigen. Variablen, die ${xName} nicht verursachen (z. B. Nachkommen von ${xName}), listet dagitty zusätzlich auf —
-      sie werden hier bewusst nicht als Instrument vorgeschlagen. Der erzeugte R-Code verwendet ausschließlich einfache Instrumente (ohne W).<br>Schätzung von Hand (2SLS, W in beiden Stufen; Paket AER):</span><br>
+      sie werden hier bewusst nicht als Instrument vorgeschlagen. ${condCodeList.length > 0 ? 'Da Backdoor-Adjustierung hier unmöglich ist und kein einfaches Instrument existiert, erzeugt das Tool R-Code (glmmTMB, brms, Power) für „' + escHtml(getNodeName(condCodeList[0].z)) + ' | ' + condCodeList[0].W.map(w => escHtml(getNodeName(w))).join(', ') + '“ (W in beiden Stufen).' : 'Der erzeugte R-Code verwendet ausschließlich einfache Instrumente (ohne W).'}<br>Schätzung von Hand (2SLS, W in beiden Stufen; Paket AER):</span><br>
       <code style="color:var(--ink);">${condInstr.map(c => { const Wn = c.W.map(w => escHtml(getNodeName(w))).join(' + '); return `ivreg(${yName} ~ ${xName} + ${Wn} | ${escHtml(getNodeName(c.z))} + ${Wn}, data = dat)`; }).join('<br>')}</code>
     </div>`;
   }
@@ -2860,12 +3093,11 @@ function runAnalysis() {
   if (fdSets.length > 0) {
     const xName = escHtml(getNodeName(X)), yName = escHtml(getNodeName(Y));
     specialHtml += `<div style="margin-top:.6rem;padding:.45rem .6rem;background:var(--bg);border:1px solid var(--a4);border-radius:4px;font-family:'DM Mono',monospace;font-size:.75rem;color:var(--a4);line-height:1.6;">
-      <strong>Front Door (nur Anzeige):</strong><br>
+      <strong>Front Door (Mengenebene):</strong><br>
       ${fdSets.map(Z => '{' + Z.map(id=>escHtml(getNodeName(id))).join(', ') + '}').join('<br>')}<br>
       <span style="color:var(--ink3);">Diese Mediatorenmenge erfüllt das Front-Door-Kriterium (Pearl 2009) für ${xName}→${yName}: Sie fängt alle gerichteten Pfade ab,
       ${xName} hat keinen offenen Backdoor-Pfad zu ihr, und alle Backdoor-Pfade von ihr zu ${yName} sind durch ${xName} blockiert. Der Effekt ist damit
-      ohne Messung eines latenten Confounders identifizierbar. Weil sich die Mediatoren hier gegenseitig beeinflussen oder gemeinsam konfundiert sind,
-      erzeugt das Tool dafür keinen Schätzer-Code (der erzeugte R-Code deckt nur serielle und parallele Mediatoren ohne Verbindung untereinander ab).</span>
+      ohne Messung eines latenten Confounders identifizierbar. Weil sich die Mediatoren hier gegenseitig beeinflussen oder gemeinsam konfundiert sind, ${fdCodeZ ? 'schätzt der erzeugte R-Code (glmmTMB, brms, Power) den Effekt als Σ aᵢ·bᵢ (Gesamteffekt von ' + xName + ' auf Zᵢ mal Koeffizient von Zᵢ; nur bei normalverteilten Gleichungen exakt).' : 'erzeugt das Tool dafür keinen Schätzer-Code (er setzt normalverteilte Mediatoren und Outcome voraus und wird nur erzeugt, wenn Backdoor-Adjustierung unmöglich ist).'}</span>
     </div>`;
   }
   if (specialHtml) {
@@ -3560,9 +3792,28 @@ function generateRCode() {
       '#'
     );
   } else if (needsLatentWorkaround) {
-    // Latent confounding exists but neither a valid instrument nor a front-door-eligible
-    // mediator is available to work around it — the plain backdoor warning still applies.
-    lines.push(...(backdoorUnidentifiableWarning() || []));
+    // Latent confounding exists but no simple instrument and no per-node front-door mediator: conditional
+    // instruments (Z | W) or a front-door SET may still identify the effect (see conditionalIVsForCode/frontDoorSetForCode).
+    const cIV = conditionalIVsForCode(), fdZ = frontDoorSetForCode();
+    if (cIV.length > 0) {
+      lines.push(
+        '# BEDINGTES INSTRUMENT (IV) Simulation',
+        '# U ist latent (ungemessen) und konfundiert X und Y.',
+        `# ${cIV.map(c => getNodeName(c.z) + ' | ' + c.W.map(getNodeName).join(', ')).join(' ; ')}: das Instrument ist nur gegeben W gültig (W in beiden Stufen adjustieren).`,
+        '# Naives lm(Y~X) ist verzerrt. IV-Schätzer korrigiert dies.',
+        '#'
+      );
+    }
+    if (fdZ) {
+      lines.push(
+        '# FRONT DOOR Simulation (Mengenebene)',
+        '# U ist latent und konfundiert X und Y.',
+        `# {${fdZ.map(getNodeName).join(', ')}} erfüllt das Front-Door-Kriterium als MENGE (Mediatoren dürfen untereinander verbunden/konfundiert sein).`,
+        '# Front Door Adjustment identifiziert den kausalen Effekt ohne U zu messen.',
+        '#'
+      );
+    }
+    if (cIV.length === 0 && !fdZ) lines.push(...(backdoorUnidentifiableWarning() || []));
   }
 
   if (STD_MODE) {
@@ -3857,9 +4108,29 @@ function intTermsFor(nodeId) {
 // could silently emit "# Adjustiert für: (kein Adjustierungsset nötig)" over a model
 // that is actually confounded and unidentifiable — exactly backwards, and the generated
 // R code a user is most likely to actually run.
+// Direkter Effekt: Für den TOTALEN Effekt kann ein Backdoor-Set existieren, für den DIREKTEN aber keins (z. B. latenter Confounder
+// zwischen Mediator und Outcome → Collider-Bias beim Kontrollieren des Mediators, "Haunted DAG"). Ohne diese Warnung würde der
+// Code ein "adjustiertes" Modell zeigen, dessen X-Koeffizient verzerrt ist.
+function directEffectUnidentifiableWarning() {
+  if (getEffectType() !== 'direct' || !state.directResult || state.directResult.minimal.length > 0) return null;
+  return [
+    '# ⚠ NICHT IDENTIFIZIERBAR (direkter Effekt): Für den DIREKTEN Effekt von X auf Y existiert kein gültiges',
+    '# Adjustierungsset — z. B. weil ein latenter Confounder Mediator und Outcome verbindet (Collider-Bias beim',
+    '# Kontrollieren des Mediators, "Haunted DAG"). Das Modell unten kontrolliert die Mediatoren, der Koeffizient von X',
+    '# ist dadurch aber VERZERRT und nicht der direkte Effekt. Identifiziert ist unter Umständen der TOTALE Effekt',
+    '# (Schalter "Effekt von Interesse" auf "total"). Für den direkten Effekt: zusätzliche Annahmen oder Daten',
+    '# (Instrument, Messung des Confounders, Sensitivitätsanalyse).',
+    '',
+  ];
+}
+// true, wenn für den TOTALEN Effekt kein Backdoor-Set existiert (latenter Confounder)
+function backdoorTotalUnidentifiable() {
+  const minimal = state.analysisResult ? state.analysisResult.minimal : null;
+  return !(minimal && minimal.length > 0);
+}
 function backdoorUnidentifiableWarning() {
   const minimal = state.analysisResult ? state.analysisResult.minimal : null;
-  if (minimal && minimal.length > 0) return null; // identifiable (possibly via an empty set)
+  if (minimal && minimal.length > 0) return directEffectUnidentifiableWarning(); // total effect identifiable (possibly via an empty set)
   return [
     '# ⚠ NICHT IDENTIFIZIERBAR per Backdoor-Adjustierung: mindestens ein Backdoor-Pfad lässt',
     '# sich nur über eine LATENTE (unbeobachtete) Variable blockieren — kein Satz aus',
@@ -3914,7 +4185,7 @@ function generateMediationCode() {
   const lines = [];
   // Front Door: Backdoor-Adjustierung unmöglich (latentes U), aber das Produkt der Mediator-Pfade unten IST der
   // Front-Door-Schätzer — der generische "konfundiert"-Hinweis wäre hier irreführend (er gilt nur für b_Y_X).
-  const fdHere = !!backdoorUnidentifiableWarning() && detectFrontDoor().mediators.length > 0;
+  const fdHere = backdoorTotalUnidentifiable() && detectFrontDoor().mediators.length > 0;
   if (fdHere) {
     lines.push('# FRONT DOOR: Der Effekt X→Y ist per Backdoor-Adjustierung NICHT identifizierbar (latenter Confounder U),');
     lines.push('# wohl aber über das Front-Door-Kriterium. Der Schätzer ist das Produkt der Pfadkoeffizienten über die');
@@ -4059,6 +4330,17 @@ function generateBrmsCode() {
     ].join('\n');
   }
 
+  const condIVsB = needsLatentWorkaroundB && instruments.length === 0 ? conditionalIVsForCode() : [];
+  const fdSetB = needsLatentWorkaroundB ? frontDoorSetForCode() : null;
+  if (condIVsB.length > 0 || fdSetB) {
+    // Nur Fälle, die der einfache IV-/Front-Door-Pfad oben nicht abdeckt: Schätzer-Code (bei Mediatoren zusätzlich zur Mediationsanalyse)
+    const special = [];
+    if (fdSetB) special.push(...brmsFDSetLines(fdSetB, xName, yName));
+    if (condIVsB.length > 0) { if (special.length) special.push(''); special.push(...brmsCondIVLines(condIVsB, xName, yName)); }
+    if (realMediators.length > 0 && !fdSetB) return generateMediationCode() + '\n\n' + special.join('\n');
+    return special.join('\n');
+  }
+
   if (realMediators.length > 0) {
     return generateMediationCode();
   }
@@ -4111,7 +4393,9 @@ function generateTMBCode() {
 
   // Bei IV oder Front Door: kein Standard-Adjustierungsmodell voranstellen
   // (wäre dort irreführend, da naives Y~X wegen U verzerrt ist)
-  const hasSpecialPattern = needsLatentWorkaround && (instruments.length > 0 || frontDoorMediators.length > 0);
+  const condIVsT = needsLatentWorkaround ? conditionalIVsForCode() : [];
+  const fdSetT = needsLatentWorkaround ? frontDoorSetForCode() : null;
+  const hasSpecialPattern = needsLatentWorkaround && (instruments.length > 0 || frontDoorMediators.length > 0 || condIVsT.length > 0 || !!fdSetT);
 
   const outDist = getOutcomeDist();
   const glmmFamily = { Normal: 'gaussian()', Bernoulli: 'binomial(link="logit")', Poisson: 'poisson(link="log")', Gamma: 'Gamma(link="log")' }[outDist] || 'gaussian()';
@@ -4244,6 +4528,9 @@ function generateTMBCode() {
     fdLines.push(`cat("Naiver Schätzer (verzerrt wegen U): ", fixef(fit_naive_fd)$cond["${expCoef(xName)}"], "\\n")`);
     baseCode = baseCode.concat(fdLines);
   }
+
+  if (condIVsT.length > 0) baseCode = baseCode.concat(tmbCondIVLines(condIVsT, xName, yName, glmmFamily));
+  if (fdSetT) baseCode = baseCode.concat(tmbFDSetLines(fdSetT, xName, yName));
 
   return baseCode.join('\n');
 }
@@ -4442,10 +4729,11 @@ function emitPathProductBlock(lines, { X, Y, xName, mediators, adjIds, coefName,
 // generateTMBCode() (proper 2SLS with correct standard errors), NOT the manual two-stage
 // glmmTMB approach also shown there, whose SEs are explicitly flagged as too small there
 // ("2SLS-Problem") — using that one for a power analysis would silently overstate power.
-function generateIVPowerCode(X, Y, instruments) {
+function generateIVPowerCode(X, Y, instruments, W = []) {   // W: Konditionierungsmenge bei bedingtem Instrument (Z | W), sonst leer
   const xName = getNodeName(X), yName = getNodeName(Y);
   const zNames = instruments.map(getNodeName);
-  const zStr = zNames.join(' + ');
+  const wNames = W.map(getNodeName), wTerm = wNames.length ? ' + ' + wNames.join(' + ') : '';
+  const zStr = zNames.join(' + ') + wTerm;
   const n = document.getElementById('simN').value || 200;
 
   // Same Bernoulli-exposure factor-naming issue as the backdoor/mediation power code (see
@@ -4459,6 +4747,7 @@ function generateIVPowerCode(X, Y, instruments) {
   lines.push('# POWER-SIMULATION (Golem Builder) — Monte-Carlo-Poweranalyse');
   lines.push(`# ${xName} → ${yName}: INSTRUMENTALVARIABLEN-Schätzer (2SLS)`);
   lines.push(`# Instrument(e): ${zNames.join(', ')}`);
+  if (wNames.length) lines.push(`# BEDINGTES Instrument: gegeben ${wNames.join(', ')} (W steht in beiden Stufen)`);
   lines.push('# Hinweis: N_sim=500 Wiederholungen können je nach Modellkomplexität einige');
   lines.push('# Minuten dauern.');
   lines.push('# ============================================================');
@@ -4482,7 +4771,7 @@ function generateIVPowerCode(X, Y, instruments) {
   lines.push('fit_and_test_iv <- function(sim_seed) {');
   lines.push('  d <- sim_data_one(sim_seed)');
   lines.push('  tryCatch({');
-  lines.push(`    fit <- ivreg(${yName} ~ ${xName} | ${zStr}, data = d)`);
+  lines.push(`    fit <- ivreg(${yName} ~ ${xName}${wTerm} | ${zStr}, data = d)`);
   lines.push(`    pval <- summary(fit)$coefficients["${xCoefName}", "Pr(>|t|)"]`);
   lines.push('    return(pval < alpha)');
   lines.push('  }, error = function(e) NA)');
@@ -4593,6 +4882,12 @@ function generatePowerCode() {
     return lines2.join('\n');
   }
 
+  // Fälle ohne einfaches Instrument/Front-Door-Mediator, die aber über ein bedingtes Instrument bzw. eine Front-Door-MENGE identifizierbar sind
+  const condIVsP = conditionalIVsForCode();
+  if (condIVsP.length > 0) return generateIVPowerCode(X, Y, [condIVsP[0].z], condIVsP[0].W);
+  const fdSetP = frontDoorSetForCode();
+  if (fdSetP) return generateFDSetPowerCode(X, Y, fdSetP);
+
   // Power analysis always reports total, direct AND indirect effect together, regardless
   // of the "Totaler/Direkter Effekt" radio selection above — that selector only controls
   // what MUST be adjusted for in the DAG analysis panel, but for a power analysis you
@@ -4701,7 +4996,10 @@ function generatePowerCode() {
   emitEffectBlock('total', totalRhs, totalNullRhs, 'total', 'total');
 
   lines.push('');
-  if (mediators.length > 0) {
+  if (mediators.length > 0 && directRes && directRes.minimal.length === 0) {
+    lines.push(`# DIREKTER Effekt ${xName} → ${yName}: NICHT IDENTIFIZIERBAR (kein gültiges Adjustierungsset, z. B. latenter Confounder`);
+    lines.push('# zwischen Mediator und Outcome) — eine Poweranalyse wäre irreführend und wird hier nicht berechnet.');
+  } else if (mediators.length > 0) {
     emitEffectBlock('direkt', directRhs, directNullRhs, 'direct', 'direct');
   } else {
     lines.push(`# Kein Mediator zwischen ${xName} und ${yName} gefunden — direkter Effekt = totaler Effekt`);
@@ -4870,6 +5168,7 @@ function generateDagittyCode() {
 // EXAMPLES
 // ============================================================
 function clearState() {
+  currentExample = null; updateDagInfoBtn();
   state.nodes = []; state.edges = [];
   state.exposure = null; state.outcome = null;
   state.selectedNode = null; state.highlightedNode = null; state.dragging = null;
@@ -5038,6 +5337,34 @@ function loadExample() {
     [[w, z], [w, yId], [z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Bedingtes Instrument: Distanz ist nur gegeben Region ein gültiges Instrument', 'ok');
+  } else if (scenario === 'frontdoor_conf') {
+    // X→M1→Y, X→M2→Y, U(latent)→X, U→Y, L(latent)→M1, L→M2 — M1 und M2 sind nur als MENGE ein Front-Door-Set
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const xId = mk('Rauchen', -220, 40), m1 = mk('Teer', 0, -20), m2 = mk('Nikotin', 0, 100), yId = mk('Zellschaden', 220, 40), u = mk('Genotyp', 0, -130, true), l = mk('Leber', 0, 40, true);
+    [[xId, m1], [xId, m2], [m1, yId], [m2, yId], [u, xId], [u, yId], [l, m1], [l, m2]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Front Door als MENGE: Teer und Nikotin sind gemeinsam konfundiert (Leber) — nur die Menge erfüllt das Kriterium', 'ok');
+  } else if (scenario === 'haunted') {
+    // McElreath (2020), S. 180: G→P, G→C, P→C, U(latent)→P, U→C — P ist Collider von G und U
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const g = mk('Grosseltern', -180, -70), p = mk('Eltern', 40, -70), u = mk('Viertel', 190, 10, true), c = mk('Kinder', -70, 80);
+    [[g, p], [g, c], [p, c], [u, p], [u, c]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = g; state.outcome = c;
+    showToast('Haunted DAG: Eltern ist ein Collider — der direkte Effekt der Grosseltern ist nicht identifizierbar', 'ok');
+  } else if (scenario === 'tworoads') {
+    // McElreath (2020), S. 186: A→U, A→C, U→X, U→B, C→B, C→Y, X→Y (U latent, B Collider)
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const a = mk('Elternhaus', 0, -115), u = mk('Motivation', -160, -35, true), c = mk('Bildung', 160, -35), b = mk('Club', 0, 25), xId = mk('Bewegung', -160, 95), yId = mk('Blutdruck', 160, 95);
+    [[a, u], [a, c], [u, xId], [u, b], [c, b], [c, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = xId; state.outcome = yId;
+    showToast('Two roads: {Bildung} oder {Elternhaus} — Club NICHT allein kontrollieren', 'ok');
+  } else if (scenario === 'waffles') {
+    // McElreath (2020), S. 187: S→W, S→A, S→M, A→M, A→D, M→D, W→D
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const sId = mk('Suedstaat', -190, -85), w = mk('WaffleHouse', 190, -85), m = mk('Heiratsrate', 0, -5), a = mk('Heiratsalter', -190, 80), d = mk('Scheidung', 190, 80);
+    [[sId, w], [sId, a], [sId, m], [a, m], [a, d], [m, d], [w, d]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
+    state.exposure = w; state.outcome = d;
+    showToast('Backdoor waffles: {Suedstaat} oder {Heiratsalter, Heiratsrate}', 'ok');
   }
 
   renderSidebar();
@@ -5046,6 +5373,7 @@ function loadExample() {
   updatePartB();
   if (EXAMPLE_PARAMS[scenario]) applyExampleParams(EXAMPLE_PARAMS[scenario]);
   updateOverlay();
+  currentExample = scenario; exampleSig = dagSignature(); updateDagInfoBtn();
 }
 
 // Setzt die Parameter eines Beispiels in Schritt 2 (Verteilungen, Intercepts, Streuungen, Kantenkoeffizienten).
@@ -5125,7 +5453,899 @@ const EXAMPLE_PARAMS = {
     roots: { Region: ['Normal', 0, 1], Begabung: ['Normal', 0, 1] },
     coefs: { 'Region>Distanz': -1, 'Distanz>Bildung': -0.35, 'Begabung>Bildung': 1, 'Bildung>Einkommen': 2.5, 'Begabung>Einkommen': 4, 'Region>Einkommen': 3 },
   },
+  // Front Door auf Mengenebene (Rauchen → Teer, Nikotin → Zellschaden; Genotyp latent konfundiert Rauchen und Zellschaden, Leber latent Teer und Nikotin):
+  //   einzeln erfüllt weder Teer noch Nikotin das Kriterium (Teer ← Leber → Nikotin → Zellschaden), zusammen schon. Wahr: 4·1,5 + 2·1,0 = 8.
+  frontdoor_conf: {
+    nonRoots: { Rauchen: { dist: 'Bernoulli', int: 0 }, Teer: { dist: 'Normal', int: 0, sd: 1 }, Nikotin: { dist: 'Normal', int: 0, sd: 0.8 }, Zellschaden: { dist: 'Normal', int: 10, sd: 2 } },
+    roots: { Genotyp: ['Normal', 0, 1], Leber: ['Normal', 0, 1] },
+    coefs: { 'Genotyp>Rauchen': 0.8, 'Genotyp>Zellschaden': 3, 'Rauchen>Teer': 4, 'Leber>Teer': 1, 'Rauchen>Nikotin': 2, 'Leber>Nikotin': 0.8, 'Teer>Zellschaden': 1.5, 'Nikotin>Zellschaden': 1 },
+  },
+  // Haunted DAG (McElreath 2020, S. 180): Parameter wie im Buch; wahr: total 1, direkt 0. Direkt (C ~ G + P) ergibt ≈ −0,80 (Collider P), P→C ≈ 1,8 statt 1.
+  haunted: {
+    nonRoots: { Eltern: { dist: 'Normal', int: 0, sd: 1 }, Kinder: { dist: 'Normal', int: 0, sd: 1 } },
+    roots: { Grosseltern: ['Normal', 0, 1], Viertel: ['Normal', 0, 1] },
+    coefs: { 'Grosseltern>Eltern': 1, 'Grosseltern>Kinder': 0, 'Eltern>Kinder': 1, 'Viertel>Eltern': 2, 'Viertel>Kinder': 2 },
+  },
+  // Two roads (S. 186): wahr −1,5; naiv ≈ −1,83; mit Club allein ≈ −1,73; mit Bildung oder Elternhaus −1,50 (R, n = 300 000).
+  tworoads: {
+    nonRoots: { Motivation: { dist: 'Normal', int: 0, sd: 0.7 }, Bildung: { dist: 'Normal', int: 13, sd: 1.5 }, Club: { dist: 'Bernoulli', int: -3.25 },
+                Bewegung: { dist: 'Normal', int: 3, sd: 1.5 }, Blutdruck: { dist: 'Normal', int: 135, sd: 8 } },
+    roots: { Elternhaus: ['Normal', 0, 1] },
+    coefs: { 'Elternhaus>Motivation': 0.7, 'Elternhaus>Bildung': 1.5, 'Motivation>Bewegung': 1, 'Motivation>Club': 1, 'Bildung>Club': 0.25, 'Bildung>Blutdruck': -1, 'Bewegung>Blutdruck': -1.5 },
+  },
+  // Backdoor waffles (S. 187): wahr 0,02; naiv ≈ 0,09; mit {Suedstaat} oder {Heiratsalter, Heiratsrate} ≈ 0,02 (R, n = 300 000).
+  waffles: {
+    nonRoots: { WaffleHouse: { dist: 'Normal', int: 5, sd: 5 }, Heiratsalter: { dist: 'Normal', int: 26.5, sd: 1 }, Heiratsrate: { dist: 'Normal', int: 40, sd: 1.5 }, Scheidung: { dist: 'Normal', int: 14, sd: 1 } },
+    roots: { Suedstaat: ['Bernoulli', 0.3, 1] },
+    coefs: { 'Suedstaat>WaffleHouse': 20, 'Suedstaat>Heiratsalter': -1.5, 'Suedstaat>Heiratsrate': 1.5, 'Heiratsalter>Heiratsrate': -0.8, 'Heiratsalter>Scheidung': -0.5, 'Heiratsrate>Scheidung': 0.4, 'WaffleHouse>Scheidung': 0.02 },
+  },
 };
+
+// ============================================================
+// POP-UP „INFOS ZUM DAG“ — Erklärung zum geladenen Beispiel: Geschichte, DAG-Bild, Falle, Zahlen, Lösung im Tool
+// (Zahlen aus Simulationen mit den Voreinstellungen, n = 400 000; Kernaussagen in tests/golem_builder abgesichert)
+// ============================================================
+const DAG_INFO = {
+ "confounder": {
+  "title": "Confounder (Gabel)",
+  "story": "Z beeinflusst X und Y gleichzeitig. Beispiel: Wer wohlhabender ist (Z), treibt mehr Sport (X) <em>und</em> ist gesünder (Y). X wirkt außerdem selbst auf Y — und genau diesen Effekt willst du wissen.",
+  "trap": "Schaust du nur auf X und Y, siehst du auch den Einfluss von Z mit: Der Zusammenhang wirkt stärker, als er wirklich ist, weil Z beide gleichzeitig „mitzieht“. Der Weg <code>X ← Z → Y</code> ist ein Backdoor-Pfad.",
+  "rows": [
+   [
+    "Wahrer Effekt von X auf Y",
+    "0,50",
+    "truth"
+   ],
+   [
+    "Naiv: Y ~ X",
+    "0,70 (zu hoch)",
+    "bad"
+   ],
+   [
+    "Mit Z kontrolliert: Y ~ X + Z",
+    "0,50",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Suche die Backdoor-Pfade: hier <code>X ← Z → Y</code>.",
+   "Blockiere sie, indem du Z ins Modell aufnimmst.",
+   "Das Tool nennt {Z} als Adjustierungsset und erzeugt <code>Y ~ X + Z</code> (glmmTMB und brms)."
+  ],
+  "terms": [
+   "confounder",
+   "backdoor",
+   "adjset"
+  ],
+  "tryit": [
+   "Prüfmodus einschalten und Z anklicken: der Pfad wird geschlossen, das Set ist gültig.",
+   "Z wieder abwählen: der offene Pfad X ← Z → Y wird hervorgehoben."
+  ],
+  "ref": "McElreath (2020), Kap. 5–6 (Fork); Pearl (2009), Kap. 3"
+ },
+ "collider": {
+  "title": "Collider",
+  "story": "X und Y beeinflussen beide C. Beispiel: Begabung (X) und Fleiß (Y) helfen beide, in ein Förderprogramm (C) aufgenommen zu werden. X wirkt außerdem direkt auf Y.",
+  "trap": "In der Gesamtgruppe sind die Wege sauber. Schaust du aber nur auf Programm-Teilnehmer (= C kontrollieren), entsteht eine Scheinbeziehung: Wer wenig Begabung hat, musste besonders fleißig sein, um hineinzukommen. Das verzerrt den Effekt von X auf Y.",
+  "rows": [
+   [
+    "Wahrer Effekt von X auf Y",
+    "0,50",
+    "truth"
+   ],
+   [
+    "Ohne Kontrolle: Y ~ X",
+    "0,50",
+    "ok"
+   ],
+   [
+    "Mit C kontrolliert: Y ~ X + C",
+    "0,20 (verzerrt)",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Erkenne, dass in C zwei Pfeile münden: C ist ein Collider.",
+   "Kontrolliere C nicht — das Adjustierungsset ist leer.",
+   "Der erzeugte Code schätzt einfach <code>Y ~ X</code>."
+  ],
+  "terms": [
+   "collider",
+   "adjset"
+  ],
+  "tryit": [
+   "Prüfmodus einschalten und C anklicken: das Tool meldet, dass der Collider-Pfad geöffnet wird."
+  ],
+  "ref": "McElreath (2020), Kap. 6.3 (Collider bias)"
+ },
+ "mediation": {
+  "title": "Mediator (Kette)",
+  "story": "X wirkt nur über M auf Y. Beispiel: Bewegung (X) verbessert die Fitness (M), und Fitness senkt den Blutdruck (Y). Einen direkten Weg gibt es nicht.",
+  "trap": "Nimmst du M ins Modell, fragst du: „Wirkt X auch <em>ohne</em> den Umweg über M?“ — und die Antwort ist hier Null, obwohl X sehr wohl wirkt. Das ist Overcontrol: Du hast den Weg, über den X wirkt, selbst abgeschnitten.",
+  "rows": [
+   [
+    "Totaler Effekt von X auf Y",
+    "0,25",
+    "truth"
+   ],
+   [
+    "Y ~ X (total)",
+    "0,25",
+    "ok"
+   ],
+   [
+    "Y ~ X + M (nur direkter Effekt)",
+    "0,00",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Kläre die Frage: Gesamteffekt oder nur der direkte Anteil?",
+   "Gesamteffekt: <code>Y ~ X</code> (M nicht aufnehmen). Direkter Effekt: <code>Y ~ X + M</code>.",
+   "Der Schalter „Effekt von Interesse“ wechselt zwischen beiden. Der brms-Code schätzt beide Gleichungen gemeinsam (<code>mvbf</code>) und gibt den indirekten Effekt a·b als Posterior aus."
+  ],
+  "terms": [
+   "mediator",
+   "overcontrol",
+   "totaldirect"
+  ],
+  "tryit": [
+   "„Effekt von Interesse“ zwischen total und direkt umschalten und das Adjustierungsset beobachten.",
+   "Im Prüfmodus M anklicken: Warnung, dass M ein Mediator ist."
+  ],
+  "ref": "Pearl (2009), Kap. 4.5; McElreath (2020), Kap. 5"
+ },
+ "mediation_confounder": {
+  "title": "Mediator + Confounder",
+  "story": "Wie die Mediationskette, aber zusätzlich beeinflusst eine Störgröße Z sowohl X als auch Y — etwa das Einkommen, das sowohl Bewegung als auch Blutdruck beeinflusst.",
+  "trap": "Z erzeugt eine Scheinverbindung zwischen X und Y und muss kontrolliert werden. M dagegen ist der Mechanismus, über den X wirkt — für den Gesamteffekt darf er <em>nicht</em> ins Modell. Für den direkten Effekt braucht man beide.",
+  "rows": [
+   [
+    "Totaler Effekt von X auf Y",
+    "0,25",
+    "truth"
+   ],
+   [
+    "Naiv: Y ~ X",
+    "0,45 (zu hoch)",
+    "bad"
+   ],
+   [
+    "Total, Z kontrolliert: Y ~ X + Z",
+    "0,25",
+    "ok"
+   ],
+   [
+    "Direkt (wahr 0), mit Z und M: Y ~ X + Z + M",
+    "0,00",
+    "ok"
+   ],
+   [
+    "Direkt, aber Z vergessen: Y ~ X + M",
+    "0,20",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Gesamteffekt: Adjustierungsset {Z}.",
+   "Direkter Effekt: Adjustierungsset {Z, M}.",
+   "Der Schalter „Effekt von Interesse“ wechselt das Set; der brms-Code bildet beide Gleichungen gemeinsam ab."
+  ],
+  "terms": [
+   "confounder",
+   "mediator",
+   "totaldirect"
+  ],
+  "tryit": [
+   "Effekt von Interesse umschalten: das Set wechselt zwischen {Z} und {Z, M}."
+  ],
+  "ref": "McElreath (2020), Kap. 5–6"
+ },
+ "serial_mediation": {
+  "title": "Serielle Mediation",
+  "story": "X wirkt erst auf M1, M1 wirkt auf M2, und erst M2 wirkt auf Y — eine Kette aus zwei Zwischenstationen.",
+  "trap": "Der Effekt von X auf Y ist das Produkt dreier Einzeleffekte. Kontrollierst du M1 oder M2, schneidest du die Kette ab, und vom Effekt bleibt nichts übrig.",
+  "rows": [
+   [
+    "Totaler Effekt von X auf Y (0,5 · 0,5 · 0,5)",
+    "0,125",
+    "truth"
+   ],
+   [
+    "Y ~ X (total)",
+    "0,13",
+    "ok"
+   ],
+   [
+    "Y ~ X + M1",
+    "0,00",
+    "bad"
+   ],
+   [
+    "Y ~ X + M1 + M2",
+    "0,00",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Gesamteffekt: <code>Y ~ X</code>, Mediatoren nicht aufnehmen.",
+   "Der indirekte Effekt ist β(X→M1) · β(M1→M2) · β(M2→Y).",
+   "Der brms-Code schätzt alle Gleichungen in einem Modell, sodass das Produkt als Posterior-Verteilung vorliegt; die Power-Analyse testet es per Joint-Significance."
+  ],
+  "terms": [
+   "mediator",
+   "overcontrol"
+  ],
+  "tryit": [
+   "Im Prüfmodus M1 oder M2 anklicken: beide sind Mediatoren auf dem kausalen Pfad."
+  ],
+  "ref": "McElreath (2020), Kap. 5; Hayes (2018)"
+ },
+ "parallel_mediation": {
+  "title": "Parallele Mediation",
+  "story": "X wirkt auf zwei getrennten Wegen auf Y: einmal über M1 und einmal über M2.",
+  "trap": "Beide Wege tragen zum Gesamteffekt bei. Kontrollierst du nur einen Mediator, fehlt dir die Hälfte der Wirkung; kontrollierst du beide, bleibt nichts übrig.",
+  "rows": [
+   [
+    "Totaler Effekt von X auf Y (2 · 0,25)",
+    "0,50",
+    "truth"
+   ],
+   [
+    "Y ~ X (total)",
+    "0,50",
+    "ok"
+   ],
+   [
+    "Y ~ X + M1",
+    "0,25",
+    "bad"
+   ],
+   [
+    "Y ~ X + M1 + M2",
+    "0,00",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Gesamteffekt: <code>Y ~ X</code>.",
+   "Gesamteffekt = Summe der beiden indirekten Effekte (plus direkter Effekt, falls vorhanden).",
+   "Der brms-Code schätzt beide Mediator-Gleichungen und die Outcome-Gleichung gemeinsam."
+  ],
+  "terms": [
+   "mediator",
+   "totaldirect"
+  ],
+  "tryit": [
+   "Effekt von Interesse auf „direkt“ stellen: beide Mediatoren gehören nun ins Set."
+  ],
+  "ref": "McElreath (2020), Kap. 5; Hayes (2018)"
+ },
+ "iv": {
+  "title": "Instrumentalvariable (IV)",
+  "story": "Du willst wissen, ob X auf Y wirkt, aber eine nicht gemessene Größe U (z. B. Motivation) beeinflusst beide. Z (z. B. ein zufällig verteilter Anreiz) beeinflusst nur X.",
+  "trap": "Weil U nicht gemessen ist, kannst du den Weg <code>X ← U → Y</code> nicht blockieren: Kein Adjustierungsset hilft, und der naive Schätzer bleibt verzerrt.",
+  "rows": [
+   [
+    "Wahrer Effekt von X auf Y",
+    "0,50",
+    "truth"
+   ],
+   [
+    "Naiv: Y ~ X",
+    "0,67 (zu hoch)",
+    "bad"
+   ],
+   [
+    "IV-Schätzer mit Z",
+    "0,50",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Prüfe, ob Z ein Instrument ist: (1) Z beeinflusst X, (2) Z wirkt nur über X auf Y, (3) Z hat nichts mit U zu tun.",
+   "Schätze in zwei Stufen: <code>ivreg(Y ~ X | Z)</code> (2SLS).",
+   "Bayes-Variante: <code>mvbf(..., rescor = TRUE)</code> mit korrelierten Residuen. Bei heterogenen Effekten schätzt IV den Effekt für „Complier“ (LATE)."
+  ],
+  "terms": [
+   "latent",
+   "instrument",
+   "backdoor"
+  ],
+  "tryit": [
+   "Beachte den Hinweis „Nicht identifizierbar“ in der Seitenleiste und die Zeile „Instrument gefunden: Z“."
+  ],
+  "ref": "Angrist & Pischke (2009); McElreath (2020), Kap. 14–15"
+ },
+ "frontdoor": {
+  "title": "Front Door",
+  "story": "Eine ungemessene Größe U (z. B. Genotyp) beeinflusst X (Rauchen) und Y (Zellschaden). X wirkt aber über einen messbaren Mechanismus M (z. B. Teerablagerung) auf Y — und U wirkt nicht auf M.",
+  "trap": "Gegen U ist keine Adjustierung möglich (<code>X ← U → Y</code>), weil U nicht messbar ist. Der Zusammenhang von X und Y ist also verfälscht.",
+  "rows": [
+   [
+    "Wahrer Effekt von X auf Y",
+    "0,25",
+    "truth"
+   ],
+   [
+    "Naiv: Y ~ X",
+    "0,45 (zu hoch)",
+    "bad"
+   ],
+   [
+    "Front-Door-Formel a · b",
+    "0,25",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Schätze den Effekt von X auf M: <code>M ~ X</code> → a.",
+   "Schätze den Effekt von M auf Y <em>mit X kontrolliert</em>: <code>Y ~ M + X</code> → b. (X blockt hier den Umweg über U.)",
+   "Der Gesamteffekt ist a · b. Der Code liefert glmmTMB- und brms-Varianten."
+  ],
+  "terms": [
+   "frontdoor",
+   "latent",
+   "mediator"
+  ],
+  "tryit": [
+   "Seitenleiste: „Front Door (Serielle Mediation): M“."
+  ],
+  "ref": "Pearl (2009), Kap. 3.3; Pearl, Glymour & Jewell (2016)"
+ },
+ "mosquito": {
+  "title": "Moskitonetz → Malaria (Vorlesungsbeispiel)",
+  "story": "Hilft ein Moskitonetz gegen Malaria? Acht Variablen spielen mit: Einkommen, Temperatur, Gesundheit, Personen im Haushalt, Eignung des Hauses (Geeignet), Insektizide, das Netz (dichotom) und Malaria. Der wahre Effekt des Netzes beträgt −15 Prozentpunkte.",
+  "trap": "Reiche, gesunde Haushalte in kühleren Gebieten nutzen eher Netze <em>und</em> erkranken ohnehin seltener. Das mischt sich in den Vergleich Netz vs. kein Netz.",
+  "rows": [
+   [
+    "Wahrer Effekt (ATE)",
+    "−15",
+    "truth"
+   ],
+   [
+    "Naiv: Malaria ~ Netz",
+    "−17,1 (zu stark)",
+    "bad"
+   ],
+   [
+    "Mit {Einkommen, Gesundheit, Temperatur}",
+    "−15,0",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Finde alle Backdoor-Pfade vom Netz zu Malaria.",
+   "Das Tool nennt das minimale Set {Einkommen, Gesundheit, Temperatur}.",
+   "Personen und Geeignet wirken nur auf das Netz, Insektizide nur auf Malaria — sie sind nicht nötig. Der Koeffizient des dichotomen Netzes entspricht dem ATE."
+  ],
+  "terms": [
+   "confounder",
+   "adjset",
+   "backdoor"
+  ],
+  "tryit": [
+   "„Alle gültigen Sets“ aufklappen: mehrere Sets sind möglich.",
+   "Im Prüfmodus nur Einkommen adjustieren: das Tool nennt die fehlenden Pfade."
+  ],
+  "ref": "Vorlesungsbeispiel (Bayes Thinking Lab)"
+ },
+ "mbias": {
+  "title": "M-Bias: VitaminD → Knochen",
+  "story": "Du willst wissen, ob Vitamin D die Knochen stärkt (wahr: +0,05 g/cm²). Du hast auch „Arztbesuche“ gemessen und denkst: „Zur Sicherheit kontrolliere ich dafür.“ Das ist ein Fehler.",
+  "trap": "Arztbesuche entstehen aus zwei unabhängigen, ungemessenen Gründen: Vorsorgeverhalten (das auch die Vitamin-D-Einnahme erklärt) und Genetik (die die Knochen beeinflusst). Von Natur aus sind diese beiden Wege getrennt. Kontrollierst du Arztbesuche, verbindest du sie — ein Collider.",
+  "rows": [
+   [
+    "Wahrer Effekt von VitaminD auf Knochen",
+    "0,05",
+    "truth"
+   ],
+   [
+    "Ohne Kontrolle",
+    "0,05",
+    "ok"
+   ],
+   [
+    "Mit Arztbesuche kontrolliert",
+    "0,025 (halbiert)",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Zeichne die Pfade: VitaminD ← Vorsorge → Arztbesuche ← Genetik → Knochen.",
+   "Arztbesuche ist ein Collider und blockiert diesen Pfad bereits.",
+   "Das Adjustierungsset ist leer: <code>Knochen ~ VitaminD</code>. Vorsorge und Genetik sind latent und werden nicht gebraucht."
+  ],
+  "terms": [
+   "collider",
+   "latent",
+   "adjset"
+  ],
+  "tryit": [
+   "Prüfmodus einschalten und Arztbesuche anklicken: der geöffnete Collider-Pfad wird markiert."
+  ],
+  "ref": "McElreath (2020), Kap. 6; Cinelli, Forney & Pearl (2022), „A Crash Course in Good and Bad Controls“"
+ },
+ "berkeley": {
+  "title": "Simpson / Berkeley: Frau → Zulassung",
+  "story": "Werden Frauen seltener zugelassen? Frauen bewerben sich häufiger auf stärker umkämpfte Fächer (Konkurrenz). Das Beispiel zeigt die Logik, nicht die tatsächlichen Berkeley-Daten.",
+  "trap": "Insgesamt werden Frauen seltener zugelassen — aber nur, weil sie die härteren Fächer wählen. Innerhalb eines Fachs werden sie sogar etwas häufiger zugelassen. Beide Aussagen stimmen, beantworten aber verschiedene Fragen (Simpson-Paradox).",
+  "rows": [
+   [
+    "Totaler Effekt (Zulassungsquote)",
+    "−9,5 Prozentpunkte (Logit −0,40)",
+    "truth"
+   ],
+   [
+    "Direkter Effekt gegeben das Fach (Logit)",
+    "+0,25",
+    "truth"
+   ],
+   [
+    "Total: Zulassung ~ Frau",
+    "−0,40",
+    "ok"
+   ],
+   [
+    "Direkt: Zulassung ~ Frau + Konkurrenz",
+    "+0,25",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Entscheide, welche Frage du stellst: Gesamteffekt oder direkter Effekt (ohne den Weg über die Fachwahl)?",
+   "Gesamteffekt: kein Adjustment. Direkter Effekt: für Konkurrenz adjustieren. Der Schalter „Effekt von Interesse“ wechselt das Set.",
+   "Weil Zulassung binär ist, liegen die Koeffizienten auf der Logit-Skala; Prozentpunkte liefert die g-Berechnung (G-Comp Builder)."
+  ],
+  "terms": [
+   "simpson",
+   "mediator",
+   "totaldirect"
+  ],
+  "tryit": [
+   "„Effekt von Interesse“ umschalten: das Set wechselt zwischen {∅} und {Konkurrenz}."
+  ],
+  "ref": "Bickel, Hammel & O’Connell (1975); McElreath (2020), Kap. 6"
+ },
+ "collider_desc": {
+  "title": "Collider-Nachkomme: Training → Leistung",
+  "story": "Verbessert mehr Training die Leistung (wahr: 1,2 Punkte je Wochenstunde)? Training und Leistung entscheiden beide über die Kadernominierung, und der Kader beeinflusst, ob es einen Sponsorenvertrag gibt.",
+  "trap": "Kader ist ein Collider. Auch sein <em>Nachkomme</em> Sponsor trägt etwas von seiner Information: Schaust du nur auf gesponserte Athleten, öffnest du den Weg teilweise, und der Effekt wird verzerrt.",
+  "rows": [
+   [
+    "Wahrer Effekt von Training auf Leistung",
+    "1,20",
+    "truth"
+   ],
+   [
+    "Ohne Kontrolle",
+    "1,20",
+    "ok"
+   ],
+   [
+    "Kader kontrolliert",
+    "0,75",
+    "bad"
+   ],
+   [
+    "Sponsor kontrolliert",
+    "0,91",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Erkenne den Collider (Kader) und seinen Nachkommen (Sponsor).",
+   "Kontrolliere keinen von beiden und schränke die Stichprobe nicht danach ein.",
+   "Das Adjustierungsset ist leer: <code>Leistung ~ Training</code>."
+  ],
+  "terms": [
+   "collider",
+   "collider_desc",
+   "adjset"
+  ],
+  "tryit": [
+   "Prüfmodus einschalten und Sponsor anklicken: das Tool markiert den geöffneten Pfad."
+  ],
+  "ref": "McElreath (2020), Kap. 6.3; Pearl (2009), Kap. 3.3"
+ },
+ "med_outcome_conf": {
+  "title": "Mediator-Outcome-Confounder: Bewegung → Blutdruck",
+  "story": "Bewegung wird zufällig zugewiesen (Studie) und senkt über die Fitness den Blutdruck, zusätzlich auch direkt. Das Alter beeinflusst sowohl die Fitness als auch den Blutdruck.",
+  "trap": "Für den <em>Gesamteffekt</em> ist alles in Ordnung (Zufallszuweisung). Willst du aber den <em>direkten</em> Anteil, musst du Fitness kontrollieren — und damit öffnest du den Weg <code>Bewegung → Fitness ← Alter → Blutdruck</code>. Ohne Alter im Modell kommt sogar das falsche Vorzeichen heraus.",
+  "rows": [
+   [
+    "Totaler Effekt",
+    "−4,5 mmHg",
+    "truth"
+   ],
+   [
+    "Direkter Effekt",
+    "−2,0",
+    "truth"
+   ],
+   [
+    "Total: Blutdruck ~ Bewegung",
+    "−4,5",
+    "ok"
+   ],
+   [
+    "Direkt, nur Fitness kontrolliert",
+    "+0,6 (falsches Vorzeichen)",
+    "bad"
+   ],
+   [
+    "Direkt, Fitness und Alter kontrolliert",
+    "−2,0",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Gesamteffekt: kein Adjustment nötig, weil Bewegung randomisiert ist.",
+   "Direkter Effekt: Fitness <em>und</em> Alter ins Modell.",
+   "Der Schalter „Effekt von Interesse“ zeigt beide Sets."
+  ],
+  "terms": [
+   "mediator",
+   "collider",
+   "totaldirect"
+  ],
+  "tryit": [
+   "„Effekt von Interesse“ auf „direkt“ stellen: das Set wird {Fitness, Alter}.",
+   "Prüfmodus: nur Fitness wählen — das Tool nennt den offenen Pfad."
+  ],
+  "ref": "Pearl (2009); VanderWeele (2015), Explanation in Causal Inference"
+ },
+ "cond_iv": {
+  "title": "Bedingtes Instrument: Bildung → Einkommen",
+  "story": "Steigert mehr Bildung das Einkommen? Begabung (nicht messbar) beeinflusst beides. Als Instrument dient die Distanz zur Hochschule: Wer nah wohnt, studiert eher. Aber die Region beeinflusst sowohl die Distanz als auch das Einkommen.",
+  "trap": "Die Distanz ist nur „fast“ ein Instrument: Ohne Region wäre sie mit dem Einkommen verbunden (Region → Distanz, Region → Einkommen). Sie taugt nur <em>bedingt auf Region</em> — das heißt: Region muss in beide Stufen der Schätzung.",
+  "rows": [
+   [
+    "Wahrer Effekt (Tsd. € je Bildungsjahr)",
+    "2,5",
+    "truth"
+   ],
+   [
+    "Naiv: Einkommen ~ Bildung",
+    "3,8 (zu hoch)",
+    "bad"
+   ],
+   [
+    "2SLS ohne Region",
+    "4,2 (noch schlechter)",
+    "bad"
+   ],
+   [
+    "2SLS mit Region in beiden Stufen",
+    "2,5",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Beachte „Distanz | Region“ in der Seitenleiste: Z | W heißt „Z ist ein Instrument, wenn man W kontrolliert“.",
+   "Schätze: <code>ivreg(Einkommen ~ Bildung + Region | Distanz + Region)</code>.",
+   "Der Code (glmmTMB, brms, Power) erzeugt das automatisch, weil Backdoor-Adjustierung unmöglich ist und kein einfaches Instrument existiert."
+  ],
+  "terms": [
+   "condinstrument",
+   "instrument",
+   "latent"
+  ],
+  "tryit": [
+   "In der Seitenleiste erscheint „Bedingtes Instrument: Distanz | Region“."
+  ],
+  "ref": "Card (1995); Textor et al. (2016), dagitty"
+ },
+ "frontdoor_conf": {
+  "title": "Front Door als Menge: Rauchen → Zellschaden",
+  "story": "Rauchen wirkt über Teer und Nikotin auf den Zellschaden. Der Genotyp (nicht messbar) beeinflusst Rauchen und Zellschaden. Außerdem beeinflusst die Leber (nicht messbar) Teer und Nikotin gleichzeitig. Wahrer Effekt: 4·1,5 + 2·1,0 = 8.",
+  "trap": "Gegen den Genotyp hilft keine Adjustierung. Die Front-Door-Idee klappt hier aber nur mit <em>beiden</em> Mediatoren zusammen: Einzeln stört der Weg <code>Teer ← Leber → Nikotin → Zellschaden</code>, gemeinsam nicht.",
+  "rows": [
+   [
+    "Wahrer Effekt",
+    "8,0",
+    "truth"
+   ],
+   [
+    "Naiv: Zellschaden ~ Rauchen",
+    "10,1 (zu hoch)",
+    "bad"
+   ],
+   [
+    "Front Door mit der Menge {Teer, Nikotin}",
+    "8,0",
+    "ok"
+   ],
+   [
+    "Front Door nur mit Teer",
+    "7,6",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Das Tool prüft das Kriterium für die ganze Menge {Teer, Nikotin}.",
+   "Schätze für jeden Mediator den Effekt von Rauchen auf ihn (aᵢ) und den Effekt auf Zellschaden mit Rauchen kontrolliert (bᵢ).",
+   "Gesamteffekt = Σ aᵢ·bᵢ (nur bei normalverteilten Gleichungen exakt). Das Tool erzeugt glmmTMB-, brms- und Power-Code; bei nicht normalverteilten Mediatoren wird nur angezeigt."
+  ],
+  "terms": [
+   "frontdoor",
+   "latent",
+   "mediator"
+  ],
+  "tryit": [
+   "Seitenleiste: „Front Door (Mengenebene): {Teer, Nikotin}“.",
+   "Vergleiche mit dem Beispiel „Front Door“: dort genügt ein einzelner Mediator."
+  ],
+  "ref": "Pearl (2009), Kap. 3.3"
+ },
+ "haunted": {
+  "title": "Haunted DAG: Grosseltern → Kinder",
+  "story": "Hat die Bildung der Großeltern einen eigenen Einfluss auf die Bildung der Enkel? Der Weg läuft über die Eltern. Gleichzeitig prägt das Wohnviertel (nicht gemessen) Eltern und Kinder. Parameter wie im Buch (b_GP = 1, b_GC = 0, b_PC = 1, b_U = 2).",
+  "trap": "Die Eltern sind ein Collider von Grosseltern und Viertel. Willst du den <em>direkten</em> Einfluss der Großeltern (wahr 0) schätzen, musst du die Eltern kontrollieren — und öffnest damit den Weg <code>Grosseltern → Eltern ← Viertel → Kinder</code>. Es entsteht ein Scheineffekt.",
+  "rows": [
+   [
+    "Totaler Effekt Grosseltern → Kinder",
+    "1,0",
+    "truth"
+   ],
+   [
+    "Direkter Effekt Grosseltern → Kinder",
+    "0,0",
+    "truth"
+   ],
+   [
+    "Total: Kinder ~ Grosseltern",
+    "1,0",
+    "ok"
+   ],
+   [
+    "Direkt: Kinder ~ Grosseltern + Eltern",
+    "−0,8 (Scheineffekt)",
+    "bad"
+   ],
+   [
+    "Effekt der Eltern auf Kinder (wahr 1)",
+    "1,8",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Gesamteffekt: ohne Adjustierung identifizierbar.",
+   "Direkter Effekt: <strong>nicht</strong> identifizierbar — das Tool meldet „kein valides Adjustierungsset“ und warnt im Code.",
+   "Hier helfen nur zusätzliche Annahmen oder Daten (z. B. ein Instrument oder Messung des Viertels)."
+  ],
+  "terms": [
+   "collider",
+   "latent",
+   "totaldirect"
+  ],
+  "tryit": [
+   "„Effekt von Interesse“ auf „direkt“ stellen: das Tool meldet, dass kein valides Set existiert.",
+   "Prüfmodus mit „Eltern“: der Collider-Pfad wird geöffnet."
+  ],
+  "ref": "McElreath (2020), Kap. 6.3.2, S. 180"
+ },
+ "tworoads": {
+  "title": "Two roads: Bewegung → Blutdruck",
+  "story": "Senkt mehr Bewegung den Blutdruck? Das Elternhaus prägt Motivation (nicht gemessen) und Bildung. Motivation beeinflusst die Bewegung, Bildung den Blutdruck. Außerdem fließen Motivation und Bildung beide in die Club-Mitgliedschaft ein.",
+  "trap": "Es gibt zwei Wege von Bewegung zu Blutdruck: Der erste (über Elternhaus) ist offen und verfälscht. Der zweite läuft über den Collider Club und ist von Natur aus geschlossen. Kontrollierst du Club allein, öffnest du ihn.",
+  "rows": [
+   [
+    "Wahrer Effekt (mmHg je Stunde)",
+    "−1,5",
+    "truth"
+   ],
+   [
+    "Naiv",
+    "−1,83 (verzerrt)",
+    "bad"
+   ],
+   [
+    "Mit Bildung kontrolliert",
+    "−1,51",
+    "ok"
+   ],
+   [
+    "Mit Elternhaus kontrolliert",
+    "−1,51",
+    "ok"
+   ],
+   [
+    "Nur Club kontrolliert",
+    "−1,73 (verzerrt)",
+    "bad"
+   ]
+  ],
+  "steps": [
+   "Der erste Weg wird durch {Bildung} <em>oder</em> {Elternhaus} geschlossen.",
+   "Bildung ist die effizientere Wahl (mehr Präzision).",
+   "Der Collider Club darf nicht allein kontrolliert werden. Das Tool zeigt beide Sets unter „Alle gültigen Sets“."
+  ],
+  "terms": [
+   "collider",
+   "backdoor",
+   "adjset"
+  ],
+  "tryit": [
+   "Prüfmodus: Club anklicken — der zweite Pfad wird geöffnet.",
+   "Dann zusätzlich Bildung anklicken: der erste Pfad wird geschlossen, das Set ist wieder gültig."
+  ],
+  "ref": "McElreath (2020), Kap. 6.4.2, S. 186"
+ },
+ "waffles": {
+  "title": "Backdoor waffles: WaffleHouse → Scheidung",
+  "story": "Gibt es dort mehr Scheidungen, wo es mehr Waffle Houses gibt? Beides hängt am Südstaaten-Status: Dort gibt es mehr Waffle Houses, ein niedrigeres Heiratsalter und eine andere Heiratsrate. Der Effekt der Waffle Houses ist hier klein gewählt (+0,02 je Haus).",
+  "trap": "Alle drei Wege von WaffleHouse zu Scheidung führen über Suedstaat zurück: Der Südstaaten-Status zieht beides gleichzeitig mit. Die naive Steigung ist mehr als viermal so groß wie der wahre Effekt.",
+  "rows": [
+   [
+    "Wahrer Effekt",
+    "0,02",
+    "truth"
+   ],
+   [
+    "Naiv",
+    "0,09 (zu hoch)",
+    "bad"
+   ],
+   [
+    "Mit {Suedstaat} kontrolliert",
+    "0,02",
+    "ok"
+   ],
+   [
+    "Mit {Heiratsalter, Heiratsrate} kontrolliert",
+    "0,02",
+    "ok"
+   ]
+  ],
+  "steps": [
+   "Alle Backdoor-Pfade laufen über Suedstaat — ihn zu kontrollieren genügt.",
+   "Alternativ klappt {Heiratsalter, Heiratsrate}. Das Tool zeigt beide minimalen Sets.",
+   "Unter „Testbare Implikationen“ stehen Aussagen wie <code>WaffleHouse ⊥ Heiratsalter | Suedstaat</code>, mit denen du den DAG an Daten prüfen kannst."
+  ],
+  "terms": [
+   "confounder",
+   "backdoor",
+   "adjset"
+  ],
+  "tryit": [
+   "„Alle gültigen Sets“ aufklappen und beide minimalen Sets vergleichen.",
+   "Testbare Implikationen öffnen (auch als R-Code)."
+  ],
+  "ref": "McElreath (2020), Kap. 6.4.3, S. 187"
+ }
+};
+const DAG_TERMS = {
+ "confounder": [
+  "Confounder (Störgröße)",
+  "Eine Variable, die X und Y gleichzeitig beeinflusst. Sie erzeugt eine Scheinverbindung zwischen beiden."
+ ],
+ "backdoor": [
+  "Backdoor-Pfad",
+  "Ein Weg im DAG von X zu Y, der mit einem Pfeil <em>in</em> X hinein beginnt (X ← …). Er transportiert Scheinzusammenhänge und muss blockiert werden."
+ ],
+ "collider": [
+  "Collider",
+  "Eine Variable, in die zwei Pfeile münden (A → C ← B). Von Natur aus blockiert sie den Weg zwischen A und B. Kontrolliert man sie, wird der Weg <strong>geöffnet</strong>."
+ ],
+ "collider_desc": [
+  "Nachkomme eines Colliders",
+  "Eine Variable, die vom Collider beeinflusst wird. Sie trägt einen Teil seiner Information — ihre Kontrolle öffnet den Weg teilweise."
+ ],
+ "mediator": [
+  "Mediator",
+  "Eine Variable auf dem Weg von X zu Y (X → M → Y): der Mechanismus, über den X wirkt."
+ ],
+ "overcontrol": [
+  "Overcontrol",
+  "Einen Mediator kontrollieren, obwohl man den Gesamteffekt will: Man schneidet damit einen Teil der Wirkung ab."
+ ],
+ "latent": [
+  "Latente Variable",
+  "Eine Variable, die nicht gemessen wurde (im Tool gestrichelt und kursiv). Man kann sie nicht kontrollieren."
+ ],
+ "adjset": [
+  "Adjustierungsset",
+  "Die Variablen, die ins Modell aufgenommen werden, damit der Effekt von X auf Y ohne Scheinzusammenhänge herauskommt."
+ ],
+ "totaldirect": [
+  "Totaler vs. direkter Effekt",
+  "Total = alles, was X auf Y bewirkt (auch über Mediatoren). Direkt = nur der Teil ohne Umweg über Mediatoren."
+ ],
+ "instrument": [
+  "Instrument",
+  "Eine Variable, die X beeinflusst, Y aber nur über X erreicht und mit den ungemessenen Störgrößen nichts zu tun hat."
+ ],
+ "condinstrument": [
+  "Bedingtes Instrument",
+  "Ein Instrument, das nur gültig ist, wenn man zusätzlich für eine Variable W kontrolliert (Schreibweise „Z | W“)."
+ ],
+ "frontdoor": [
+  "Front Door",
+  "Identifikation über einen messbaren Mechanismus (Mediator), wenn eine ungemessene Störgröße den direkten Weg verbaut."
+ ],
+ "simpson": [
+  "Simpson-Paradox",
+  "Der Gesamttrend und der Trend innerhalb der Gruppen zeigen in entgegengesetzte Richtungen."
+ ]
+};
+
+function dagSignature() {
+  return state.nodes.map(n => n.name + (n.latent ? '*' : '')).sort().join(',') + '|' +
+         state.edges.map(e => getNodeName(e.from) + '>' + getNodeName(e.to)).sort().join(',') + '|' +
+         getNodeName(state.exposure) + '>' + getNodeName(state.outcome);
+}
+function updateDagInfoBtn() {
+  const b = document.getElementById('btnDagInfo'); if (!b) return;
+  b.disabled = !currentExample;
+  b.title = currentExample ? "Erklärung zum geladenen Beispiel: Geschichte, Falle, Zahlen und Lösung im Tool" : "Zuerst ein Beispiel laden";
+}
+
+// Kleine SVG-Zeichnung des aktuellen DAGs (Positionen wie im Canvas): X blau, Y violett, latente Knoten gestrichelt
+function dagInfoSvg() {
+  if (!state.nodes.length) return '';
+  const W = 100, H = 30, pad = 18, cx = n => n.x + NODE_W / 2, cy = n => n.y + NODE_H / 2;
+  const minX = Math.min(...state.nodes.map(cx)) - W / 2 - pad, maxX = Math.max(...state.nodes.map(cx)) + W / 2 + pad;
+  const minY = Math.min(...state.nodes.map(cy)) - H / 2 - pad, maxY = Math.max(...state.nodes.map(cy)) + H / 2 + pad;
+  const byId = Object.fromEntries(state.nodes.map(n => [n.id, n]));
+  const edge = e => {
+    const a = byId[e.from], b = byId[e.to]; if (!a || !b) return '';
+    const x1 = cx(a) - minX, y1 = cy(a) - minY, x2 = cx(b) - minX, y2 = cy(b) - minY, dx = x2 - x1, dy = y2 - y1;
+    if (!dx && !dy) return '';
+    const t = Math.min(dx ? (W / 2 + 3) / Math.abs(dx) : Infinity, dy ? (H / 2 + 3) / Math.abs(dy) : Infinity);
+    if (2 * t >= 1) return '';
+    const dash = a.latent ? ' stroke-dasharray="5 4"' : '';
+    return `<line x1="${(x1 + dx * t).toFixed(1)}" y1="${(y1 + dy * t).toFixed(1)}" x2="${(x2 - dx * t).toFixed(1)}" y2="${(y2 - dy * t).toFixed(1)}" style="stroke:var(--ink3)" stroke-width="1.6"${dash} marker-end="url(#gbInfoArrow)"/>`;
+  };
+  const node = n => {
+    const x = cx(n) - minX, y = cy(n) - minY, isX = n.id === state.exposure, isY = n.id === state.outcome;
+    const stroke = isX ? 'var(--a2)' : isY ? 'var(--a4)' : 'var(--ink3)', sw = (isX || isY) ? 2.5 : 1.4;
+    return `<rect x="${(x - W / 2).toFixed(1)}" y="${(y - H / 2).toFixed(1)}" width="${W}" height="${H}" rx="6" style="fill:var(--bg);stroke:${stroke}" stroke-width="${sw}"${n.latent ? ' stroke-dasharray="5 4"' : ''}/>` +
+           `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="11.5" font-family="'DM Mono',monospace" style="fill:var(--ink)"${n.latent ? ' font-style="italic"' : ''}>${escHtml(n.name)}</text>`;
+  };
+  return `<svg viewBox="0 0 ${(maxX - minX).toFixed(0)} ${(maxY - minY).toFixed(0)}" style="width:100%;max-height:260px;display:block;margin:.2rem 0">` +
+    `<defs><marker id="gbInfoArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink3)"/></marker></defs>` +
+    state.edges.map(edge).join('') + state.nodes.map(node).join('') + `</svg>`;
+}
+
+let dagInfoOpen = false;
+function openDagInfo() {
+  const inf = currentExample ? DAG_INFO[currentExample] : null;
+  if (!inf) return;
+  const sect = (title, body) => `<div class="gb-hp-sect">${title}</div><div>${body}</div>`;
+  const mark = { truth: ['●', 'var(--a2)'], ok: ['✓', 'var(--a3)'], bad: ['✗', 'var(--warn)'] };
+  let html = '';
+  if (dagSignature() !== exampleSig) html += `<div class="msg-warn" style="margin-bottom:.7rem;">Hinweis: Du hast das DAG seit dem Laden verändert — die Erklärung gilt für das Beispiel im Originalzustand.</div>`;
+  html += `<div class="gb-hp-sub" style="margin-top:0;font-size:.95rem;">${inf.title}</div>`;
+  html += sect("Worum geht's?", inf.story);
+  html += sect("Das DAG im Bild", dagInfoSvg() + `<div style="color:var(--ink3);font-size:.62rem;">blauer Rand = Exposition (X) · violetter Rand = Outcome (Y) · gestrichelt/kursiv = nicht gemessen (latent)</div>`);
+  html += sect("Die Falle", inf.trap);
+  if (inf.rows && inf.rows.length) {
+    html += sect("Was passiert mit der Schätzung?", '<table style="width:100%;border-collapse:collapse;font-size:.72rem;">' + inf.rows.map(r => {
+      const m = mark[r[2]] || mark.truth;
+      return `<tr style="border-bottom:1px solid var(--grid);"><td style="width:1.4rem;color:${m[1]};font-weight:700;padding:.22rem 0;">${m[0]}</td><td style="padding:.22rem .4rem .22rem 0;">${r[0]}</td><td style="text-align:right;white-space:nowrap;padding:.22rem 0;color:${r[2] === 'bad' ? 'var(--warn)' : 'var(--ink)'};font-weight:600;">${r[1]}</td></tr>`;
+    }).join('') + '</table><div style="color:var(--ink3);font-size:.62rem;margin-top:.3rem;">Zahlen: Simulation mit den Voreinstellungen des Tools (große Stichprobe). Mit eigenen Parametern ändern sie sich, das Muster bleibt.</div>');
+  }
+  if (inf.steps && inf.steps.length) html += sect("So löst du es im Tool", '<ol style="padding-left:1.1rem;margin:0;">' + inf.steps.map(x => `<li style="list-style:decimal;padding:.1rem 0;">${x}</li>`).join('') + '</ol>');
+  if (inf.terms && inf.terms.length) html += sect("Begriffe", inf.terms.filter(k => DAG_TERMS[k]).map(k => `<div style="padding:.12rem 0;"><strong>${DAG_TERMS[k][0]}:</strong> ${DAG_TERMS[k][1]}</div>`).join(''));
+  if (inf.tryit && inf.tryit.length) html += sect("Probier es aus", '<ul>' + inf.tryit.map(x => `<li>${x}</li>`).join('') + '</ul>');
+  if (inf.ref) html += sect("Quelle", inf.ref);
+  document.getElementById('gb-info-body').innerHTML = html;
+  document.getElementById('gb-info-body').scrollTop = 0;
+  dagInfoOpen = true;
+  document.getElementById('gb-info-panel').classList.add('open');
+  document.getElementById('gb-info-backdrop').classList.add('open');
+}
+function closeDagInfo() {
+  dagInfoOpen = false;
+  document.getElementById('gb-info-panel').classList.remove('open');
+  document.getElementById('gb-info-backdrop').classList.remove('open');
+}
+document.getElementById('btnDagInfo').addEventListener('click', openDagInfo);
+document.addEventListener('click', e => {
+  if (dagInfoOpen && !e.target.closest('#gb-info-panel') && !e.target.closest('#btnDagInfo')) closeDagInfo();
+});
+document.addEventListener('keydown', e => { if (dagInfoOpen && e.key === 'Escape') closeDagInfo(); });
 
 // ============================================================
 // UTILITIES
@@ -6243,6 +7463,15 @@ document.addEventListener('keydown', e => {
     <button class="gb-hp-close" onclick="closeGbHelp()">×</button>
   </div>
   <div class="gb-hp-body" id="gb-hp-body"></div>
+</div>
+
+<div id="gb-info-backdrop"></div>
+<div id="gb-info-panel">
+  <div class="gb-hp-head">
+    <span class="gb-hp-label" id="gb-info-label">Golem Builder — Infos zum DAG</span>
+    <button class="gb-hp-close" onclick="closeDagInfo()">×</button>
+  </div>
+  <div class="gb-hp-body" id="gb-info-body"></div>
 </div>
 
 <script>document.getElementById('gb-hp-body').innerHTML = GB_HELP_HTML;</script>

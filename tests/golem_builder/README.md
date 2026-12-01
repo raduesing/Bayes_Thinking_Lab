@@ -20,8 +20,8 @@ Exit-Code 0 = alles in Ordnung. Jedes Skript lässt sich auch einzeln starten:
 | Skript | Prüft | Orakel |
 |---|---|---|
 | `test_adjustment.R` | `findAdjustmentSets()` (minimale **und** alle gültigen Sets), `findDirectAdjustmentSets()`, Prüfmodus `checkAdjustmentSet()` (total + direkt) auf Zufalls-DAGs mit/ohne Latente | `dagitty::adjustmentSets`, `isAdjustmentSet`, `dseparated` |
-| `test_instruments.R` | bedingte Instrumente `Z \| W` (nur Anzeige) müssen dagitty **exakt** treffen; einfache Instrumente (speisen den brms/glmmTMB-Code) dürfen keine Fehlalarme geben und keine Ursache von X übersehen | `dagitty::instrumentalVariables` |
-| `test_frontdoor.R` | `detectFrontDoor()` darf nie eine Menge melden, die Pearls Front-Door-Kriterium verletzt (übersehene Mengen werden nur gezählt) | Pearl-Kriterium über `dagitty::dseparated` |
+| `test_instruments.R` | bedingte Instrumente `Z \| W` (Anzeige; Code nur wenn Backdoor unmöglich und kein einfaches Instrument) müssen dagitty **exakt** treffen; einfache Instrumente (speisen den brms/glmmTMB-Code) dürfen keine Fehlalarme geben und keine Ursache von X übersehen | `dagitty::instrumentalVariables` |
+| `test_frontdoor.R` | `detectFrontDoor()` darf nie eine Menge melden, die Pearls Front-Door-Kriterium verletzt (übersehene Mengen werden nur gezählt); `findFrontDoorSets()` (Mengenebene, Anzeige + Code) wird exakt gegen das Orakel geprüft | Pearl-Kriterium über `dagitty::dseparated` |
 | `run_export_tests.R` | Alle 9 Beispiele (total + direkt) **plus** Varianten mit binärer Exposition / Poisson / Gamma / Bernoulli-Outcome: im echten Tool generierter R-Code wird in R ausgeführt (Simulation, glmmTMB/IV/Front-Door, Implikationstests, dagitty/ggdag-Code, Power-Code mit kleinem `N_sim`; optional echte brms-Fits). Der geschätzte Effekt muss zum simulierten passen (|Δ| ≤ 4 SE); nicht identifizierbare Effekte müssen im Code gewarnt werden; Implikationstests dürfen auf DAG-konformen Daten nichts „verletzt" melden. | Simulationsparameter des Tools (Pfadkoeffizienten) |
 
 Die ersten drei Skripte ziehen die JS-Funktionen per Klammerzählung aus der HTML-Datei und führen sie in V8 aus
@@ -42,7 +42,7 @@ Code über `--dump-dom` aus.
 
 ## Bekannte, bewusst nicht als Fehler gewertete Punkte
 
-- `detectFrontDoor()` (steuert den Code) ist konservativ (siehe Info-Zeile im Test); `findFrontDoorSets()` (nur Anzeige) deckt dagegen alle Pearl-Mengen ab und wird exakt gegen das Orakel geprüft.
+- `detectFrontDoor()` (einfache serielle/parallele Mediatoren) ist konservativ (siehe Info-Zeile im Test); `findFrontDoorSets()` deckt alle Pearl-Mengen ab und wird exakt gegen das Orakel geprüft. Schätzer-Code für Mengen (Σ aᵢ·bᵢ) gibt es nur bei normalverteilten Mediatoren und Outcome.
 - Effekt-Sollwerte (Pfadprodukt) werden nur für lineare Normal-Ketten bzw. direkte Kanten geprüft; sonst steht der
   Fall unter „Nicht gegen einen Sollwert geprüft".
 - Wird im Beispiel „Front Door" der *direkte* Effekt gewählt, liefert der Code den Front-Door-Gesamteffekt
