@@ -809,8 +809,8 @@ canvas {
         <option value="mediation_confounder">Mediator + Confounder: Z→X, Z→Y, X→M→Y</option>
         <option value="serial_mediation">Serielle Mediation: X→M1→M2→Y</option>
         <option value="parallel_mediation">Parallele Mediation: X→M1→Y, X→M2→Y</option>
-        <option value="iv">Instrumentalvariable: Z→X, X→Y, U(latent)→X, U→Y</option>
-        <option value="frontdoor">Front Door: X→M→Y, U(latent)→X, U→Y</option>
+        <option value="iv">Instrumentalvariable: Gutschein → Sport → Fitness (Motivation latent; Gutschein NICHT kontrollieren)</option>
+        <option value="frontdoor">Front Door: Rauchen → Teer → Zellschaden (Genotyp latent)</option>
         <option value="mosquito">Moskitonetz → Malaria (Vorlesungsbeispiel, ATE = −15)</option>
         <option value="mbias">M-Bias: VitaminD → Knochen (Kontrolle von Arztbesuchen schadet)</option>
         <option value="berkeley">Simpson/Berkeley: Frau → Zulassung (Konkurrenz als Mediator)</option>
@@ -822,7 +822,6 @@ canvas {
         <option value="tworoads">Two roads: Bewegung → Blutdruck (Club als Collider)</option>
         <option value="waffles">Backdoor waffles: WaffleHouse → Scheidung (Suedstaat)</option>
         <option value="butterfly">Butterfly Bias: Sport → Stimmung (Gesundheit ist Confounder und Collider)</option>
-        <option value="amplify">Bias-Verstärkung: Sport → Fitness (Gutschein NICHT kontrollieren)</option>
         <option value="proxy">Proxy für latenten Confounder: Meditation → Befinden (Cortisol)</option>
         <option value="badiv">Ungültiges Instrument: Therapie → Genesung (Zuweisung wirkt direkt)</option>
       </select>
@@ -5283,32 +5282,25 @@ function loadExample() {
     showToast('Parallele Mediation: gemeinsames Modell summiert beide indirekten Pfade', 'ok');
 
   } else if (scenario === 'iv') {
-    // IV: Z→X, X→Y, U(latent)→X, U→Y
-    const zId = uuid(), xId = uuid(), yId = uuid(), uId = uuid();
-    state.nodes.push({ id: zId, name: 'Z', x: cx - 210, y: cy, latent: false });
-    state.nodes.push({ id: xId, name: 'X', x: cx - 80,  y: cy, latent: false });
-    state.nodes.push({ id: yId, name: 'Y', x: cx + 80,  y: cy, latent: false });
-    state.nodes.push({ id: uId, name: 'U', x: cx - 10,  y: cy - 120, latent: true });
-    state.edges.push({ id: edgeUuid(), from: zId, to: xId });
-    state.edges.push({ id: edgeUuid(), from: xId, to: yId });
-    state.edges.push({ id: edgeUuid(), from: uId, to: xId });
-    state.edges.push({ id: edgeUuid(), from: uId, to: yId });
+    // Z→X, X→Y, U(latent)→X, U→Y — Z ist ein reines Instrument; Kontrolle für Z verstärkt die Verzerrung (Bias-Verstärkung)
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const z = mk('Gutschein', -210, 40), xId = mk('Sport', -70, 40), yId = mk('Fitness', 130, 40), u = mk('Motivation', 30, -95, true);
+    [[z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
-    showToast('Instrumentalvariable: Z ist Instrument, U konfundiert X und Y (latent)', 'ok');
-
+    showToast('Instrumentalvariable: Der Gutschein ist das Instrument, Motivation konfundiert Sport und Fitness (latent)', 'ok');
   } else if (scenario === 'frontdoor') {
     // Front Door: X→M→Y, U(latent)→X, U→Y
     const xId = uuid(), mId = uuid(), yId = uuid(), uId = uuid();
-    state.nodes.push({ id: xId, name: 'X', x: cx - 160, y: cy, latent: false });
-    state.nodes.push({ id: mId, name: 'M', x: cx - 20,  y: cy, latent: false });
-    state.nodes.push({ id: yId, name: 'Y', x: cx + 120, y: cy, latent: false });
-    state.nodes.push({ id: uId, name: 'U', x: cx - 30,  y: cy - 120, latent: true });
+    state.nodes.push({ id: xId, name: 'Rauchen', x: cx - 160, y: cy, latent: false });
+    state.nodes.push({ id: mId, name: 'Teer', x: cx - 20,  y: cy, latent: false });
+    state.nodes.push({ id: yId, name: 'Zellschaden', x: cx + 120, y: cy, latent: false });
+    state.nodes.push({ id: uId, name: 'Genotyp', x: cx - 30,  y: cy - 120, latent: true });
     state.edges.push({ id: edgeUuid(), from: xId, to: mId });
     state.edges.push({ id: edgeUuid(), from: mId, to: yId });
     state.edges.push({ id: edgeUuid(), from: uId, to: xId });
     state.edges.push({ id: edgeUuid(), from: uId, to: yId });
     state.exposure = xId; state.outcome = yId;
-    showToast('Front Door: M ist Mediator, U konfundiert X und Y (latent)', 'ok');
+    showToast('Front Door: Teer ist der Mediator, der Genotyp konfundiert Rauchen und Zellschaden (latent)', 'ok');
 
   } else if (scenario === 'mosquito') {
     // Moskitonetz-Beispiel (Vorlesung): 8 Variablen, Adjustierungsset {Einkommen, Gesundheit, Temperatur}
@@ -5392,13 +5384,6 @@ function loadExample() {
     [[u1, xId], [u1, m], [u2, m], [u2, yId], [m, xId], [m, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Butterfly Bias: Gesundheit allein reicht nicht — {Gesundheit, Motivation} schließt beide Pfade', 'ok');
-  } else if (scenario === 'amplify') {
-    // Z→X, X→Y, U(latent)→X, U→Y — Z ist ein reines Instrument; Kontrolle für Z verstärkt die Verzerrung
-    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const z = mk('Gutschein', -210, 40), xId = mk('Sport', -70, 40), yId = mk('Fitness', 130, 40), u = mk('Motivation', 30, -95, true);
-    [[z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
-    state.exposure = xId; state.outcome = yId;
-    showToast('Bias-Verstärkung: Den Gutschein nicht kontrollieren, sondern als Instrument nutzen', 'ok');
   } else if (scenario === 'proxy') {
     // U(latent)→X, U→Y, U→P, X→Y — P ist ein gemessener Proxy für U
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
@@ -5409,7 +5394,7 @@ function loadExample() {
   } else if (scenario === 'badiv') {
     // Z→X, Z→Y (Ausschlussrestriktion verletzt), U(latent)→X, U→Y, X→Y
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const z = mk('Zuweisung', -210, 135), xId = mk('Therapie', -50, 40), yId = mk('Genesung', 130, 40), u = mk('Schwere', 40, -95, true);
+    const z = mk('Zuweisung', 40, 135), xId = mk('Therapie', -50, 40), yId = mk('Genesung', 130, 40), u = mk('Schwere', 40, -95, true);
     [[z, xId], [z, yId], [u, xId], [u, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Ungültiges Instrument: Zuweisung wirkt auch direkt auf Genesung — das Tool findet kein Instrument', 'ok');
@@ -5541,8 +5526,8 @@ const EXAMPLE_PARAMS = {
     roots: { Motivation: ['Normal', 0, 1], Genetik: ['Normal', 0, 1] },
     coefs: { 'Motivation>Gesundheit': 0.6, 'Genetik>Gesundheit': 0.6, 'Motivation>Sport': 0.8, 'Gesundheit>Sport': 0.6, 'Genetik>Stimmung': 3, 'Gesundheit>Stimmung': 3, 'Sport>Stimmung': 2 },
   },
-  // Bias-Verstärkung: wahr 2; naiv 3,0; mit Gutschein kontrolliert 5,0; IV mit Gutschein 2,0 (R, n = 400 000).
-  amplify: {
+  // Instrumentalvariable (Gutschein → Sport → Fitness): wahr 2; naiv 3,0; mit Gutschein kontrolliert 5,0; IV mit Gutschein 2,0 (R, n = 400 000).
+  iv: {
     nonRoots: { Sport: { dist: 'Normal', int: 4, sd: 0.5 }, Fitness: { dist: 'Normal', int: 50, sd: 5 } },
     roots: { Gutschein: ['Normal', 0, 1], Motivation: ['Normal', 0, 1] },
     coefs: { 'Gutschein>Sport': 1, 'Motivation>Sport': 0.5, 'Motivation>Fitness': 3, 'Sport>Fitness': 2 },
@@ -5565,7 +5550,7 @@ const EXAMPLE_PARAMS = {
 // POP-UP „INFOS ZUM DAG“ — Erklärung zum geladenen Beispiel: Geschichte, DAG-Bild, Falle, Zahlen, Lösung im Tool
 // (Zahlen aus Simulationen mit den Voreinstellungen, n = 400 000; Kernaussagen in tests/golem_builder abgesichert)
 // ============================================================
-const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles','butterfly','amplify','proxy','badiv']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
+const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles','butterfly','proxy','badiv']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
 const DAG_INFO = {
  "confounder": {
   "title": "Confounder (Gabel)",
@@ -5803,53 +5788,64 @@ const DAG_INFO = {
   "ref": "Hayes (2022), Introduction to Mediation, Moderation, and Conditional Process Analysis, 3. Aufl."
  },
  "iv": {
-  "title": "Instrumentalvariable (IV)",
-  "story": "Du willst wissen, ob X auf Y wirkt, aber eine nicht gemessene Größe U (z. B. Motivation) beeinflusst beide. Z (z. B. ein zufällig verteilter Anreiz) beeinflusst nur X.",
-  "trap": "Weil U nicht gemessen ist, kannst du den Weg <code>X ← U → Y</code> nicht blockieren: Kein Adjustierungsset hilft, und der naive Schätzer bleibt verzerrt.",
+  "title": "Instrumentalvariable: Gutschein → Sport → Fitness",
+  "story": "Macht Sport fitter (wahr: +2 Punkte je Stunde)? Motivation (nicht messbar) beeinflusst Sport und Fitness. Ein zufällig verteilter Gutschein für das Fitnessstudio beeinflusst nur, wie viel Sport jemand treibt. Naheliegend: „Ich kontrolliere für alles Messbare, auch für den Gutschein.“",
+  "trap": "<strong>Erste Falle:</strong> Weil Motivation nicht gemessen ist, kannst du den Weg <code>Sport ← Motivation → Fitness</code> nicht blockieren. Kein Adjustierungsset hilft, und der naive Schätzer bleibt verzerrt.<br><br><strong>Zweite Falle:</strong> Der Gutschein erklärt einen großen Teil der Unterschiede im Sport, die nichts mit Motivation zu tun haben. Kontrollierst du ihn, bleibt von der Variation im Sport vor allem die übrig, die von der Motivation kommt. Der Störeinfluss wächst relativ zum echten Effekt: Die Verzerrung wird <em>größer</em> statt kleiner (Bias-Verstärkung, in linearen Modellen).",
   "rows": [
    [
-    "Wahrer Effekt von X auf Y",
-    "0,50",
+    "Wahrer Effekt von Sport auf Fitness",
+    "2,0",
     "truth"
    ],
    [
-    "Naiv: Y ~ X",
-    "0,67 (zu hoch)",
+    "Naiv: ohne Kontrolle",
+    "3,0 (zu hoch)",
     "bad"
    ],
    [
-    "IV-Schätzer mit Z",
-    "0,50",
+    "Gutschein kontrolliert",
+    "5,0 (noch viel höher)",
+    "bad"
+   ],
+   [
+    "IV-Schätzer mit Gutschein als Instrument",
+    "2,0",
     "ok"
    ]
   ],
   "steps": [
-   "Prüfe, ob Z ein Instrument ist: (1) Z beeinflusst X, (2) Z wirkt nur über X auf Y, (3) Z hat nichts mit U zu tun.",
-   "Schätze in zwei Stufen: <code>ivreg(Y ~ X | Z)</code> (2SLS).",
-   "Bayes-Variante: <code>mvbf(..., rescor = TRUE)</code> mit korrelierten Residuen. Bei heterogenen Effekten schätzt IV den Effekt für „Complier“ (LATE)."
+   "Prüfe, ob der Gutschein ein Instrument ist: (1) Er beeinflusst Sport, (2) er wirkt nur über Sport auf Fitness, (3) er hat nichts mit Motivation zu tun (hier: zufällig verteilt).",
+   "Den Gutschein <strong>nicht</strong> als Kontrollvariable verwenden.",
+   "Stattdessen in zwei Stufen schätzen: <code>ivreg(Fitness ~ Sport | Gutschein)</code> (2SLS).",
+   "Bayes-Variante: <code>mvbf(..., rescor = TRUE)</code> mit korrelierten Residuen. Bei heterogenen Effekten schätzt IV den Effekt für „Complier“ (LATE).",
+   "Das Tool erkennt das Instrument und erzeugt den IV-Code (glmmTMB, brms, Power). In der Liste „kann kontrollieren“ steht der Gutschein mit Warnhinweis."
   ],
   "terms": [
    "latent",
    "instrument",
+   "amplification",
    "backdoor"
   ],
   "tryit": [
-   "Beachte den Hinweis „Nicht identifizierbar“ in der Seitenleiste und die Zeile „Instrument gefunden: Z“."
+   "Prüfmodus: Gutschein anklicken — der Pfad über Motivation bleibt offen, das Set ist nicht gültig.",
+   "Seitenleiste: „Nicht identifizierbar“ und „Instrument gefunden: Gutschein“."
   ],
-  "ref": "Angrist & Pischke (2009), Kap. 4; McElreath (2020), Kap. 14.3.1 (Instrumental variables)"
+  "ref": "Angrist & Pischke (2009), Kap. 4; McElreath (2020), Kap. 14.3.1 (Instrumental variables); zur Bias-Verstärkung: Pearl (2010), UAI-Proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Modell 10",
+  "takeaway": "Fehlt eine wichtige Ursache, hilft Kontrollieren nicht. Ein Instrument legt den Effekt frei, wenn man es als Instrument nutzt und nicht als Kontrollvariable.",
+  "recipe": "Die drei Bedingungen für den Gutschein prüfen, ihn nicht kontrollieren, sondern in zwei Stufen schätzen: <code>ivreg(Fitness ~ Sport | Gutschein)</code>."
  },
  "frontdoor": {
-  "title": "Front Door",
-  "story": "Eine ungemessene Größe U (z. B. Genotyp) beeinflusst X (Rauchen) und Y (Zellschaden). X wirkt aber über einen messbaren Mechanismus M (z. B. Teerablagerung) auf Y — und U wirkt nicht auf M.",
-  "trap": "Gegen U ist keine Adjustierung möglich (<code>X ← U → Y</code>), weil U nicht messbar ist. Der Zusammenhang von X und Y ist also verfälscht.",
+  "title": "Front Door: Rauchen → Zellschaden",
+  "story": "Eine ungemessene Größe (Genotyp) beeinflusst Rauchen und Zellschaden. Rauchen wirkt aber über einen messbaren Mechanismus (Teerablagerung) auf den Zellschaden, und der Genotyp wirkt nicht auf den Teer.",
+  "trap": "Gegen den Genotyp ist keine Adjustierung möglich (<code>Rauchen ← Genotyp → Zellschaden</code>), weil er nicht messbar ist. Der Zusammenhang von Rauchen und Zellschaden ist also verfälscht.",
   "rows": [
    [
-    "Wahrer Effekt von X auf Y",
+    "Wahrer Effekt von Rauchen auf Zellschaden",
     "0,25",
     "truth"
    ],
    [
-    "Naiv: Y ~ X",
+    "Naiv: Zellschaden ~ Rauchen",
     "0,45 (zu hoch)",
     "bad"
    ],
@@ -5860,8 +5856,8 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Schätze den Effekt von X auf M: <code>M ~ X</code> → a.",
-   "Schätze den Effekt von M auf Y <em>mit X kontrolliert</em>: <code>Y ~ M + X</code> → b. (X blockt hier den Umweg über U.)",
+   "Schätze den Effekt von Rauchen auf Teer: <code>Teer ~ Rauchen</code> → a.",
+   "Schätze den Effekt von Teer auf Zellschaden <em>mit Rauchen kontrolliert</em>: <code>Zellschaden ~ Teer + Rauchen</code> → b. (Rauchen blockt hier den Umweg über den Genotyp.)",
    "Der Gesamteffekt ist a · b. Der Code liefert glmmTMB- und brms-Varianten."
   ],
   "terms": [
@@ -5870,9 +5866,10 @@ const DAG_INFO = {
    "mediator"
   ],
   "tryit": [
-   "Seitenleiste: „Front Door (Serielle Mediation): M“."
+   "Seitenleiste: „Front Door (Serielle Mediation): Teer“."
   ],
-  "ref": "Pearl (2009), Kap. 3.3; McElreath (2020), Kap. 14.3.2; Pearl, Glymour & Jewell (2016)"
+  "ref": "Pearl (2009), Kap. 3.3; McElreath (2020), Kap. 14.3.2; Pearl, Glymour & Jewell (2016)",
+  "recipe": "a = Effekt von Rauchen auf Teer, b = Effekt von Teer auf Zellschaden (mit Rauchen kontrolliert). Gesamteffekt = a · b."
  },
  "mosquito": {
   "title": "Moskitonetz → Malaria (Vorlesungsbeispiel)",
@@ -6353,48 +6350,6 @@ const DAG_INFO = {
   ],
   "ref": "Ding & Miratrix (2015), Journal of Causal Inference 3(1), 41–57; McElreath (2020), Kap. 6.3 und 6.4"
  },
- "amplify": {
-  "title": "Bias-Verstärkung: Sport → Fitness",
-  "story": "Macht Sport fitter (wahr: +2 Punkte je Stunde)? Motivation (nicht messbar) beeinflusst Sport und Fitness. Ein zufällig verteilter Gutschein für das Fitnessstudio beeinflusst nur, wie viel Sport jemand treibt. Naheliegend: „Ich kontrolliere für alles Messbare, auch für den Gutschein.“",
-  "trap": "Der Gutschein erklärt einen großen Teil der Unterschiede im Sport, die nichts mit Motivation zu tun haben. Kontrollierst du ihn, bleibt von der Variation im Sport vor allem die übrig, die von der Motivation kommt. Der Störeinfluss wächst relativ zum echten Effekt: Die Verzerrung wird <em>größer</em> statt kleiner (Bias-Verstärkung, in linearen Modellen).",
-  "rows": [
-   [
-    "Wahrer Effekt von Sport auf Fitness",
-    "2,0",
-    "truth"
-   ],
-   [
-    "Naiv: ohne Kontrolle",
-    "3,0 (zu hoch)",
-    "bad"
-   ],
-   [
-    "Gutschein kontrolliert",
-    "5,0 (noch viel höher)",
-    "bad"
-   ],
-   [
-    "IV-Schätzer mit Gutschein als Instrument",
-    "2,0",
-    "ok"
-   ]
-  ],
-  "steps": [
-   "Den Gutschein <strong>nicht</strong> als Kontrollvariable verwenden.",
-   "Stattdessen als Instrument nutzen: <code>ivreg(Fitness ~ Sport | Gutschein)</code>.",
-   "Das Tool erkennt das Instrument und erzeugt den IV-Code (glmmTMB, brms, Power). In der Liste „kann kontrollieren“ steht der Gutschein mit Warnhinweis."
-  ],
-  "terms": [
-   "amplification",
-   "instrument",
-   "latent"
-  ],
-  "tryit": [
-   "Prüfmodus: Gutschein anklicken — der Pfad über Motivation bleibt offen, das Set ist nicht gültig.",
-   "Seitenleiste: „Instrument gefunden: Gutschein“."
-  ],
-  "ref": "Pearl (2010), UAI-Proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Modell 10"
- },
  "proxy": {
   "title": "Proxy für einen latenten Confounder: Meditation → Befinden",
   "story": "Verbessert Meditation das Befinden (wahr: +1 je Stunde)? Stress (nicht messbar) beeinflusst beides: Wer gestresst ist, meditiert mehr und fühlt sich schlechter. Gemessen ist nur Cortisol, ein unscharfer Anzeiger für Stress.",
@@ -6639,7 +6594,7 @@ document.addEventListener('keydown', e => { if (dagInfoOpen && e.key === 'Escape
 
 // Direktlink: ?example=<Schlüssel> lädt das Beispiel beim Start (z. B. aus Causal Terror, Stufe 4)
 window.addEventListener('load', () => setTimeout(() => {
-  const k = new URLSearchParams(location.search).get('example'), sel = document.getElementById('exampleSelect');
+  const k0 = new URLSearchParams(location.search).get('example'), k = k0 === 'amplify' ? 'iv' : k0, sel = document.getElementById('exampleSelect');
   if (k && sel && [...sel.options].some(o => o.value === k)) { sel.value = k; loadExample(); }
 }, 0));
 

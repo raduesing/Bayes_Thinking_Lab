@@ -60,7 +60,7 @@ path_nodes <- function(coefs, X, Y) {              # alle Knoten auf gerichteten
 
 BRMS_CHAINS <- as.integer(Sys.getenv("BRMS_CHAINS", "2")); BRMS_ITER <- as.integer(Sys.getenv("BRMS_ITER", "1500")); BRMS_CORES <- as.integer(Sys.getenv("BRMS_CORES", "2"))
 BRMS_TAGS <- c("confounder/total", "confounder[X=Bernoulli,Y=Poisson]/total", "mosquito/total", "mediation_confounder/total",
-               "serial_mediation/total", "iv/total", "iv[X=Bernoulli]/total", "frontdoor/total", "frontdoor_conf/total", "cond_iv/total")
+               "serial_mediation/total", "iv/total", "iv[Sport=Bernoulli]/total", "frontdoor/total", "frontdoor_conf/total", "cond_iv/total")
 if (nzchar(Sys.getenv("BRMS_ONLY"))) BRMS_TAGS <- strsplit(Sys.getenv("BRMS_ONLY"), ",", fixed = TRUE)[[1]]   # z. B. BRMS_ONLY="cond_iv/total,haunted/total"
 fails <- 0; checked <- 0; notchecked <- character(); lines <- character()
 fail <- function(tag, msg) { fails <<- fails + 1; lines <<- c(lines, sprintf("  FAIL %-44s %s", tag, msg)) }

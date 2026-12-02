@@ -809,8 +809,8 @@ canvas {
         <option value="mediation_confounder">Mediator + Confounder: Z→X, Z→Y, X→M→Y</option>
         <option value="serial_mediation">Serial mediation: X→M1→M2→Y</option>
         <option value="parallel_mediation">Parallel mediation: X→M1→Y, X→M2→Y</option>
-        <option value="iv">Instrumental Variable: Z→X, X→Y, U(latent)→X, U→Y</option>
-        <option value="frontdoor">Front Door: X→M→Y, U(latent)→X, U→Y</option>
+        <option value="iv">Instrumental variable: Voucher → Exercise → Fitness (Motivation latent; do NOT control for Voucher)</option>
+        <option value="frontdoor">Front door: Smoking → Tar → CellDamage (Genotype latent)</option>
         <option value="mosquito">Mosquito net → Malaria (lecture example, ATE = −15)</option>
         <option value="mbias">M-bias: VitaminD → Bone (controlling for checkups hurts)</option>
         <option value="berkeley">Simpson/Berkeley: Female → Admission (Selectivity as mediator)</option>
@@ -822,7 +822,6 @@ canvas {
         <option value="tworoads">Two roads: Exercise → BloodPress (Club as collider)</option>
         <option value="waffles">Backdoor waffles: WaffleHouse → Divorce (South)</option>
         <option value="butterfly">Butterfly bias: Exercise → Mood (Health is confounder and collider)</option>
-        <option value="amplify">Bias amplification: Exercise → Fitness (do NOT control for Voucher)</option>
         <option value="proxy">Proxy for a latent confounder: Meditation → WellBeing (Cortisol)</option>
         <option value="badiv">Invalid instrument: Therapy → Recovery (Referral acts directly)</option>
       </select>
@@ -5271,32 +5270,25 @@ function loadExample() {
     showToast('Parallel mediation: joint model sums both indirect paths', 'ok');
 
   } else if (scenario === 'iv') {
-    // IV: Z→X, X→Y, U(latent)→X, U→Y
-    const zId = uuid(), xId = uuid(), yId = uuid(), uId = uuid();
-    state.nodes.push({ id: zId, name: 'Z', x: cx - 210, y: cy, latent: false });
-    state.nodes.push({ id: xId, name: 'X', x: cx - 80,  y: cy, latent: false });
-    state.nodes.push({ id: yId, name: 'Y', x: cx + 80,  y: cy, latent: false });
-    state.nodes.push({ id: uId, name: 'U', x: cx - 10,  y: cy - 120, latent: true });
-    state.edges.push({ id: edgeUuid(), from: zId, to: xId });
-    state.edges.push({ id: edgeUuid(), from: xId, to: yId });
-    state.edges.push({ id: edgeUuid(), from: uId, to: xId });
-    state.edges.push({ id: edgeUuid(), from: uId, to: yId });
+    // Z→X, X→Y, U(latent)→X, U→Y — Z ist ein reines Instrument; Kontrolle für Z verstärkt die Verzerrung (Bias-Verstärkung)
+    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
+    const z = mk('Voucher', -210, 40), xId = mk('Exercise', -70, 40), yId = mk('Fitness', 130, 40), u = mk('Motivation', 30, -95, true);
+    [[z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
-    showToast('Instrumental variable: Z is the instrument, U confounds X and Y (latent)', 'ok');
-
+    showToast('Instrumental variable: the voucher is the instrument, motivation confounds exercise and fitness (latent)', 'ok');
   } else if (scenario === 'frontdoor') {
     // Front Door: X→M→Y, U(latent)→X, U→Y
     const xId = uuid(), mId = uuid(), yId = uuid(), uId = uuid();
-    state.nodes.push({ id: xId, name: 'X', x: cx - 160, y: cy, latent: false });
-    state.nodes.push({ id: mId, name: 'M', x: cx - 20,  y: cy, latent: false });
-    state.nodes.push({ id: yId, name: 'Y', x: cx + 120, y: cy, latent: false });
-    state.nodes.push({ id: uId, name: 'U', x: cx - 30,  y: cy - 120, latent: true });
+    state.nodes.push({ id: xId, name: 'Smoking', x: cx - 160, y: cy, latent: false });
+    state.nodes.push({ id: mId, name: 'Tar', x: cx - 20,  y: cy, latent: false });
+    state.nodes.push({ id: yId, name: 'CellDamage', x: cx + 120, y: cy, latent: false });
+    state.nodes.push({ id: uId, name: 'Genotype', x: cx - 30,  y: cy - 120, latent: true });
     state.edges.push({ id: edgeUuid(), from: xId, to: mId });
     state.edges.push({ id: edgeUuid(), from: mId, to: yId });
     state.edges.push({ id: edgeUuid(), from: uId, to: xId });
     state.edges.push({ id: edgeUuid(), from: uId, to: yId });
     state.exposure = xId; state.outcome = yId;
-    showToast('Front Door: M is the mediator, U confounds X and Y (latent)', 'ok');
+    showToast('Front door: Tar is the mediator, genotype confounds smoking and cell damage (latent)', 'ok');
 
   } else if (scenario === 'mosquito') {
     // Mosquito-net example (lecture): 8 variables, adjustment set {Income, Health, Temperature}
@@ -5380,13 +5372,6 @@ function loadExample() {
     [[u1, xId], [u1, m], [u2, m], [u2, yId], [m, xId], [m, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Butterfly bias: Health alone is not enough — {Health, Motivation} closes both paths', 'ok');
-  } else if (scenario === 'amplify') {
-    // Z→X, X→Y, U(latent)→X, U→Y — Z ist ein reines Instrument; Kontrolle für Z verstärkt die Verzerrung
-    const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const z = mk('Voucher', -210, 40), xId = mk('Exercise', -70, 40), yId = mk('Fitness', 130, 40), u = mk('Motivation', 30, -95, true);
-    [[z, xId], [xId, yId], [u, xId], [u, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
-    state.exposure = xId; state.outcome = yId;
-    showToast('Bias amplification: do not control for the Voucher, use it as an instrument', 'ok');
   } else if (scenario === 'proxy') {
     // U(latent)→X, U→Y, U→P, X→Y — P ist ein gemessener Proxy für U
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
@@ -5397,7 +5382,7 @@ function loadExample() {
   } else if (scenario === 'badiv') {
     // Z→X, Z→Y (Ausschlussrestriktion verletzt), U(latent)→X, U→Y, X→Y
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const z = mk('Referral', -210, 135), xId = mk('Therapy', -50, 40), yId = mk('Recovery', 130, 40), u = mk('Severity', 40, -95, true);
+    const z = mk('Referral', 40, 135), xId = mk('Therapy', -50, 40), yId = mk('Recovery', 130, 40), u = mk('Severity', 40, -95, true);
     [[z, xId], [z, yId], [u, xId], [u, yId], [xId, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Invalid instrument: Referral also acts directly on Recovery — the tool finds no instrument', 'ok');
@@ -5529,8 +5514,8 @@ const EXAMPLE_PARAMS = {
     roots: { Motivation: ['Normal', 0, 1], Genetics: ['Normal', 0, 1] },
     coefs: { 'Motivation>Health': 0.6, 'Genetics>Health': 0.6, 'Motivation>Exercise': 0.8, 'Health>Exercise': 0.6, 'Genetics>Mood': 3, 'Health>Mood': 3, 'Exercise>Mood': 2 },
   },
-  // Bias amplification: true 2; naive 3.0; controlling for Voucher 5.0; IV with Voucher 2.0 (R, n = 400,000).
-  amplify: {
+  // Instrumental variable (Voucher → Exercise → Fitness): true 2; naive 3.0; controlling for the voucher 5.0; IV with voucher 2.0 (R, n = 400,000).
+  iv: {
     nonRoots: { Exercise: { dist: 'Normal', int: 4, sd: 0.5 }, Fitness: { dist: 'Normal', int: 50, sd: 5 } },
     roots: { Voucher: ['Normal', 0, 1], Motivation: ['Normal', 0, 1] },
     coefs: { 'Voucher>Exercise': 1, 'Motivation>Exercise': 0.5, 'Motivation>Fitness': 3, 'Exercise>Fitness': 2 },
@@ -5553,7 +5538,7 @@ const EXAMPLE_PARAMS = {
 // POP-UP „INFOS ZUM DAG“ — Erklärung zum geladenen Beispiel: Geschichte, DAG-Bild, Falle, Zahlen, Lösung im Tool
 // (Zahlen aus Simulationen mit den Voreinstellungen, n = 400 000; Kernaussagen in tests/golem_builder abgesichert)
 // ============================================================
-const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles','butterfly','amplify','proxy','badiv']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
+const CT_KEYS = new Set(['serial_mediation','parallel_mediation','iv','frontdoor','mosquito','mbias','berkeley','collider_desc','med_outcome_conf','cond_iv','frontdoor_conf','haunted','tworoads','waffles','butterfly','proxy','badiv']);   // Beispiele, die es auch in Causal Terror (Stufe 4) gibt
 const DAG_INFO = {
  "confounder": {
   "title": "Confounder (fork)",
@@ -5791,53 +5776,64 @@ const DAG_INFO = {
   "ref": "Hayes (2022), Introduction to Mediation, Moderation, and Conditional Process Analysis, 3rd ed."
  },
  "iv": {
-  "title": "Instrumental variable (IV)",
-  "story": "You want to know whether X affects Y, but an unmeasured variable U (e.g. motivation) influences both. Z (e.g. a randomly distributed incentive) influences only X.",
-  "trap": "Because U is not measured, you cannot block the route <code>X ← U → Y</code>: no adjustment set helps, and the naive estimator stays biased.",
+  "title": "Instrumental variable: Voucher → Exercise → Fitness",
+  "story": "Does exercise make you fitter (true: +2 points per hour)? Motivation (not measurable) influences exercise and fitness. A randomly distributed gym voucher influences only how much exercise someone does. The obvious thought: “I control for everything measurable, including the voucher.”",
+  "trap": "<strong>First trap:</strong> Because motivation is not measured, you cannot block the route <code>Exercise ← Motivation → Fitness</code>. No adjustment set helps, and the naive estimator stays biased.<br><br><strong>Second trap:</strong> The voucher explains a large part of the differences in exercise that have nothing to do with motivation. If you control for it, the variation in exercise that remains comes mostly from motivation. The confounder’s influence grows relative to the true effect: the bias gets <em>larger</em> instead of smaller (bias amplification, in linear models).",
   "rows": [
    [
-    "True effect of X on Y",
-    "0.50",
+    "True effect of exercise on fitness",
+    "2.0",
     "truth"
    ],
    [
-    "Naive: Y ~ X",
-    "0.67 (too high)",
+    "Naive: no control",
+    "3.0 (too high)",
     "bad"
    ],
    [
-    "IV estimator with Z",
-    "0.50",
+    "Voucher controlled",
+    "5.0 (much higher still)",
+    "bad"
+   ],
+   [
+    "IV estimate with voucher as instrument",
+    "2.0",
     "ok"
    ]
   ],
   "steps": [
-   "Check whether Z is an instrument: (1) Z influences X, (2) Z acts on Y only through X, (3) Z has nothing to do with U.",
-   "Estimate in two stages: <code>ivreg(Y ~ X | Z)</code> (2SLS).",
-   "Bayesian version: <code>mvbf(..., rescor = TRUE)</code> with correlated residuals. With heterogeneous effects, IV estimates the effect for “compliers” (LATE)."
+   "Check whether the voucher is an instrument: (1) it influences exercise, (2) it acts on fitness only through exercise, (3) it has nothing to do with motivation (here: randomly distributed).",
+   "Do <strong>not</strong> use the voucher as a control variable.",
+   "Estimate in two stages instead: <code>ivreg(Fitness ~ Exercise | Voucher)</code> (2SLS).",
+   "Bayesian version: <code>mvbf(..., rescor = TRUE)</code> with correlated residuals. With heterogeneous effects, IV estimates the effect for “compliers” (LATE).",
+   "The tool recognises the instrument and generates the IV code (glmmTMB, brms, power). In the “may control” list the voucher carries a warning."
   ],
   "terms": [
    "latent",
    "instrument",
+   "amplification",
    "backdoor"
   ],
   "tryit": [
-   "Note the “Not identifiable” hint in the sidebar and the line “Instrument found: Z”."
+   "Check mode: click Voucher — the path via Motivation stays open, the set is not valid.",
+   "Sidebar: “Not identifiable” and “Instrument found: Voucher”."
   ],
-  "ref": "Angrist & Pischke (2009), Ch. 4; McElreath (2020), Ch. 14.3.1 (Instrumental variables)"
+  "ref": "Angrist & Pischke (2009), Ch. 4; McElreath (2020), Ch. 14.3.1 (Instrumental variables); on bias amplification: Pearl (2010), UAI proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Model 10",
+  "takeaway": "If an important cause is missing, controlling does not help. An instrument reveals the effect when you use it as an instrument, not as a control variable.",
+  "recipe": "Check the three conditions for the voucher, do not control for it, estimate in two stages: <code>ivreg(Fitness ~ Exercise | Voucher)</code>."
  },
  "frontdoor": {
-  "title": "Front door",
-  "story": "An unmeasured variable U (e.g. genotype) influences X (smoking) and Y (cell damage). But X acts on Y through a measurable mechanism M (e.g. tar deposits) — and U does not affect M.",
-  "trap": "No adjustment is possible against U (<code>X ← U → Y</code>) because U cannot be measured. The association between X and Y is therefore distorted.",
+  "title": "Front door: Smoking → CellDamage",
+  "story": "An unmeasured variable (genotype) influences smoking and cell damage. But smoking acts on cell damage through a measurable mechanism (tar deposits), and genotype does not affect tar.",
+  "trap": "No adjustment is possible against genotype (<code>Smoking ← Genotype → CellDamage</code>) because it cannot be measured. The association between smoking and cell damage is therefore distorted.",
   "rows": [
    [
-    "True effect of X on Y",
+    "True effect of smoking on cell damage",
     "0.25",
     "truth"
    ],
    [
-    "Naive: Y ~ X",
+    "Naive: CellDamage ~ Smoking",
     "0.45 (too high)",
     "bad"
    ],
@@ -5848,8 +5844,8 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Estimate the effect of X on M: <code>M ~ X</code> → a.",
-   "Estimate the effect of M on Y <em>controlling for X</em>: <code>Y ~ M + X</code> → b. (X blocks the detour via U here.)",
+   "Estimate the effect of smoking on tar: <code>Tar ~ Smoking</code> → a.",
+   "Estimate the effect of tar on cell damage <em>controlling for smoking</em>: <code>CellDamage ~ Tar + Smoking</code> → b. (Smoking blocks the detour via genotype here.)",
    "The total effect is a · b. The code provides glmmTMB and brms variants."
   ],
   "terms": [
@@ -5858,9 +5854,10 @@ const DAG_INFO = {
    "mediator"
   ],
   "tryit": [
-   "Sidebar: “Front Door (Serial mediation): M”."
+   "Sidebar: “Front Door (Serial mediation): Tar”."
   ],
-  "ref": "Pearl (2009), Ch. 3.3; McElreath (2020), Ch. 14.3.2; Pearl, Glymour & Jewell (2016)"
+  "ref": "Pearl (2009), Ch. 3.3; McElreath (2020), Ch. 14.3.2; Pearl, Glymour & Jewell (2016)",
+  "recipe": "a = effect of smoking on tar, b = effect of tar on cell damage (controlling for smoking). Total effect = a · b."
  },
  "mosquito": {
   "title": "Mosquito net → Malaria (lecture example)",
@@ -6341,48 +6338,6 @@ const DAG_INFO = {
   ],
   "ref": "Ding & Miratrix (2015), Journal of Causal Inference 3(1), 41–57; McElreath (2020), Ch. 6.3 and 6.4"
  },
- "amplify": {
-  "title": "Bias amplification: Exercise → Fitness",
-  "story": "Does exercise make you fitter (true: +2 points per hour)? Motivation (not measurable) influences exercise and fitness. A randomly distributed gym voucher influences only how much exercise someone does. The obvious thought: “I control for everything measurable, including the voucher.”",
-  "trap": "The voucher explains a large part of the differences in exercise that have nothing to do with motivation. If you control for it, the variation in exercise that remains comes mostly from motivation. The confounder’s influence grows relative to the true effect: the bias gets <em>larger</em> instead of smaller (bias amplification, in linear models).",
-  "rows": [
-   [
-    "True effect of Exercise on Fitness",
-    "2.0",
-    "truth"
-   ],
-   [
-    "Naive: no control",
-    "3.0 (too high)",
-    "bad"
-   ],
-   [
-    "Controlling for Voucher",
-    "5.0 (much higher still)",
-    "bad"
-   ],
-   [
-    "IV estimator with Voucher as instrument",
-    "2.0",
-    "ok"
-   ]
-  ],
-  "steps": [
-   "Do <strong>not</strong> use the voucher as a control variable.",
-   "Use it as an instrument instead: <code>ivreg(Fitness ~ Exercise | Voucher)</code>.",
-   "The tool recognises the instrument and generates the IV code (glmmTMB, brms, power). In the “may control” list the voucher carries a warning."
-  ],
-  "terms": [
-   "amplification",
-   "instrument",
-   "latent"
-  ],
-  "tryit": [
-   "Check mode: click Voucher — the path via Motivation stays open, the set is not valid.",
-   "Sidebar: “Instrument found: Voucher”."
-  ],
-  "ref": "Pearl (2010), UAI proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Model 10"
- },
  "proxy": {
   "title": "Proxy for a latent confounder: Meditation → WellBeing",
   "story": "Does meditation improve well-being (true: +1 per hour)? Stress (not measurable) influences both: people who are stressed meditate more and feel worse. Only cortisol is measured, a noisy indicator of stress.",
@@ -6627,7 +6582,7 @@ document.addEventListener('keydown', e => { if (dagInfoOpen && e.key === 'Escape
 
 // Direktlink: ?example=<Schlüssel> lädt das Beispiel beim Start (z. B. aus Causal Terror, Stufe 4)
 window.addEventListener('load', () => setTimeout(() => {
-  const k = new URLSearchParams(location.search).get('example'), sel = document.getElementById('exampleSelect');
+  const k0 = new URLSearchParams(location.search).get('example'), k = k0 === 'amplify' ? 'iv' : k0, sel = document.getElementById('exampleSelect');
   if (k && sel && [...sel.options].some(o => o.value === k)) { sel.value = k; loadExample(); }
 }, 0));
 
