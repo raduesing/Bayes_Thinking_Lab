@@ -3254,4 +3254,13 @@ const TERMS = [
   related:[{id:'student-t',label:'Student-t Distribution'},{id:'cauchy-verteilung',label:'Cauchy Distribution'},{id:'normalverteilung',label:'Normal Distribution'},{id:'prior',label:'Prior'},{id:'brms',label:'brms'}]
 },
 
+
+/* ── Addition: Two-Sigma Rule ── */
+{ id:'zwei-sigma-regel', cats:['dist','bayes'], az:'Z', alt:'Zwei-Sigma-Regel · ±2-SD-Regel · 68-95-99,7-Regel', name:'Two-Sigma Rule', longname:'±2 SD rule — 95 % rule of thumb for the normal distribution',
+  def:'The two-sigma rule is a rule of thumb for normally distributed quantities: about 95 % of the probability mass lies within μ ± 2σ. More precisely it is 95.4 %; exactly 95 % results at μ ± 1.96 · σ, because 1.96 is the 97.5 % quantile of the standard normal distribution. The 2 is the rounded 1.96 and lets you compute a 95 % interval in your head: mean ± 2 standard deviations. The extended 68-95-99.7 rule gives the shares for ±1σ (about 68 %), ±2σ (about 95 %) and ±3σ (about 99.7 %).',
+  formula:'P(μ − 1.96·σ ≤ X ≤ μ + 1.96·σ) = 0.95;   ±1σ ≈ 68.3 %,   ±2σ ≈ 95.4 %,   ±3σ ≈ 99.7 %',
+  intuition:'A prior N(0, 1) considers values “somewhere between −2 and 2” plausible: 0 ± 1.96 · 1 ≈ [−2; 2]. A posterior with mean −0.86 and SD 0.14 covers about −0.86 ± 2 · 0.14 ≈ [−1.1; −0.6]. This lets you estimate a credible interval at a glance — provided the distribution is roughly normal. For skewed or heavy-tailed distributions (e.g. Student-t with few degrees of freedom, gamma, or a posterior near a boundary) the rule does not hold; then the actual quantiles count (ETI, HDI). Example: for a t distribution with 4 degrees of freedom the 95 % limit is at ±2.78 instead of ±2.',
+  related:[{id:'normalverteilung',label:'Normal Distribution'},{id:'credible-interval',label:'Credible Interval'},{id:'hdi',label:'HDI'},{id:'eti',label:'ETI'},{id:'posterior',label:'Posterior'},{id:'konfidenzintervall',label:'Confidence Interval'},{id:'student-t',label:'Student-t Distribution'}]
+},
+
 ];

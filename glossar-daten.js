@@ -3341,4 +3341,13 @@ const TERMS = [
   related:[{id:'student-t',label:'Student-t-Verteilung'},{id:'cauchy-verteilung',label:'Cauchy-Verteilung'},{id:'normalverteilung',label:'Normalverteilung'},{id:'prior',label:'Prior'},{id:'brms',label:'brms'}]
 },
 
+
+/* ── Ergänzung: Zwei-Sigma-Regel ── */
+{ id:'zwei-sigma-regel', cats:['dist','bayes'], az:'Z', alt:'±2-SD-Regel · 68-95-99,7-Regel · Empirische Regel · Two-Sigma Rule', name:'Zwei-Sigma-Regel', longname:'±2-SD-Regel — 95-%-Faustregel für die Normalverteilung',
+  def:'Die Zwei-Sigma-Regel ist eine Faustregel für normalverteilte Größen: Ca. 95 % der Wahrscheinlichkeitsmasse liegen innerhalb von μ ± 2σ. Genauer sind es 95,4 %; exakt 95 % ergeben sich bei μ ± 1,96 · σ, denn 1,96 ist das 97,5-%-Quantil der Standardnormalverteilung. Die 2 ist die Rundung dieser 1,96 und erlaubt es, ein 95-%-Intervall im Kopf zu berechnen: Mittelwert ± 2 Standardabweichungen. Die erweiterte 68-95-99,7-Regel nennt die Anteile für ±1σ (ca. 68 %), ±2σ (ca. 95 %) und ±3σ (ca. 99,7 %).',
+  formula:'P(μ − 1,96·σ ≤ X ≤ μ + 1,96·σ) = 0,95;   ±1σ ≈ 68,3 %,   ±2σ ≈ 95,4 %,   ±3σ ≈ 99,7 %',
+  intuition:'Ein Prior N(0, 1) hält Werte „irgendwo zwischen −2 und 2“ für plausibel: 0 ± 1,96 · 1 ≈ [−2; 2]. Ein Posterior mit Mittelwert −0,86 und SD 0,14 deckt etwa −0,86 ± 2 · 0,14 ≈ [−1,1; −0,6] ab. So lässt sich ein Credible Interval schon beim Hinsehen abschätzen — vorausgesetzt, die Verteilung ist ungefähr normal. Bei schiefen oder schwerschwänzigen Verteilungen (z. B. Student-t mit wenigen Freiheitsgraden, Gamma oder einem Posterior nahe einer Grenze) stimmt die Regel nicht; dann zählen die tatsächlichen Quantile (ETI, HDI). Beispiel: Bei einer t-Verteilung mit 4 Freiheitsgraden liegt die 95-%-Grenze bei ±2,78 statt bei ±2.',
+  related:[{id:'normalverteilung',label:'Normalverteilung'},{id:'credible-interval',label:'Credible Interval'},{id:'hdi',label:'HDI'},{id:'eti',label:'ETI'},{id:'posterior',label:'Posterior'},{id:'konfidenzintervall',label:'Konfidenzintervall'},{id:'student-t',label:'Student-t-Verteilung'}]
+},
+
 ];
