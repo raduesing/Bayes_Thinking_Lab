@@ -396,7 +396,7 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
                 <span class="li"><span class="ld" style="background:var(--accent)"></span><small>Post.</small></span>
               </span>
             </div>
-            <div style="position:relative;height:90px;width:100%"><canvas id="mA" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
+            <div style="position:relative;height:106px;width:100%"><canvas id="mA" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
             <div class="msub" id="lblA">—</div>
           </div>
           <div class="mbox">
@@ -407,7 +407,7 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
                 <span class="li"><span class="ld" style="background:var(--accent3)"></span><small>Post.</small></span>
               </span>
             </div>
-            <div style="position:relative;height:90px;width:100%"><canvas id="mB" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
+            <div style="position:relative;height:106px;width:100%"><canvas id="mB" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
             <div class="msub" id="lblB">—</div>
           </div>
           <div class="mbox">
@@ -418,7 +418,7 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
                 <span class="li"><span class="ld" style="background:var(--accent2)"></span><small>Post.</small></span>
               </span>
             </div>
-            <div style="position:relative;height:90px;width:100%"><canvas id="mS" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
+            <div style="position:relative;height:106px;width:100%"><canvas id="mS" style="position:absolute;top:0;left:0;width:100%;height:100%"></canvas></div>
             <div class="msub" id="lblS">—</div>
           </div>
           <div class="infobox" style="margin-top:0">
@@ -532,6 +532,11 @@ function toggleTheme(){
   rebuildAll();
 }
 function cv(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+// Achsentitel (Chart.js) im Stil der Tick-Beschriftung
+function axT(txt,col){return {display:true,text:txt,color:col,font:{family:'DM Mono',size:11}}}
+// Beim Aktualisieren eines bestehenden Charts (nur Daten werden ersetzt) die Theme-Farben der Achsen nachziehen —
+// sonst bleiben nach einem Hell/Dunkel-Wechsel die Zahlen in der alten Farbe und sind kaum lesbar
+function themeScales(ch){const t=cv('--ct'),g=cv('--cg');Object.values(ch.options.scales).forEach(sc=>{if(sc.ticks)sc.ticks.color=t;if(sc.grid&&sc.grid.display!==false)sc.grid.color=g;if(sc.title)sc.title.color=t})}
 
 // ── state ─────────────────────────────────────────────
 let useSt=false, showOut=false, seed=42, data=[];
@@ -891,8 +896,8 @@ function buildPriorPred(p){
   upsertChart('pp','cPrior',{type:'scatter',data:{datasets:ds},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       plugins:{legend:{display:false}},
-      scales:{x:{min:-3.5,max:3.5,grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}},
-              y:{...yOpt,grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}}}}});
+      scales:{x:{min:-3.5,max:3.5,title:axT('x',t),grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}},
+              y:{...yOpt,title:axT('y',t),grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}}}}});
 }
 
 // ── posterior chart ───────────────────────────────────
@@ -955,8 +960,8 @@ function buildPostChart(p,post){
   upsertChart('po','cPost',{type:'scatter',data:{datasets:ds},
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       plugins:{legend:{display:false}},
-      scales:{x:{min:-3.5,max:3.5,grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}},
-              y:{...yOpt,grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}}}}});
+      scales:{x:{min:-3.5,max:3.5,title:axT('x',t),grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}},
+              y:{...yOpt,title:axT('y',t),grid:{color:g},ticks:{font:{family:'DM Mono',size:12},color:t}}}}});
 }
 
 // ── y-axis lock ───────────────────────────────────────
@@ -1014,6 +1019,7 @@ function buildMarg(id,xA,py,qy,col){
     CH[id].options.scales.y.max=mx;
     CH[id].options.scales.x.min=xMin;
     CH[id].options.scales.x.max=xMax;
+    themeScales(CH[id]);
     CH[id].update('none');
     return;
   }
@@ -1022,7 +1028,7 @@ function buildMarg(id,xA,py,qy,col){
     options:{responsive:true,maintainAspectRatio:false,animation:false,
       plugins:{legend:{display:false}},
       scales:{
-        x:{type:'linear',min:xMin,max:xMax,grid:{color:g},
+        x:{type:'linear',min:xMin,max:xMax,title:axT({mA:'α  (Intercept)',mB:'β  (Slope)',mS:'σ  (Residual SD)'}[id]||'',t),grid:{color:g},
            ticks:{font:{family:'DM Mono',size:11},color:t,autoSkip:false,callback:v=>String(+(+v).toFixed(2))},
            afterBuildTicks:ax=>{ ax.ticks=halfTicks(ax.min,ax.max); },
            border:{display:false}},
@@ -1333,12 +1339,13 @@ function buildTracePlots(p){
   const burnN=Math.max(0,Math.floor(chain.length*.25));
 
   // Helper: build or update a line chart
-  function makeTrace(id,vals,trueVal,col){
+  function makeTrace(id,vals,trueVal,col,yl){
     const pts=vals.map((v,i)=>({x:i,y:v}));
     const trueLine=[{x:0,y:trueVal},{x:pts.length+1,y:trueVal}];
     if(CH[id]){
       CH[id].data.datasets[0].data=pts;
       CH[id].data.datasets[1].data=trueLine;
+      themeScales(CH[id]);
       CH[id].update('none');return;
     }
     CH[id]=new Chart(document.getElementById(id),{type:'line',
@@ -1349,16 +1356,16 @@ function buildTracePlots(p){
       options:{responsive:true,maintainAspectRatio:false,animation:false,
         plugins:{legend:{display:false}},
         scales:{
-          x:{type:'linear',min:0,grid:{display:false},
+          x:{type:'linear',min:0,title:axT('Iteration',t),grid:{display:false},
              ticks:{font:{family:'DM Mono',size:11},color:t,maxTicksLimit:4}},
-          y:{grid:{color:g},ticks:{font:{family:'DM Mono',size:11},color:t,maxTicksLimit:3}}
+          y:{title:axT(yl,t),grid:{color:g},ticks:{font:{family:'DM Mono',size:11},color:t,maxTicksLimit:3}}
         }
       }
     });
   }
 
   // Helper: build or update a histogram
-  function makeHist(id,samp,col){
+  function makeHist(id,samp,col,xl){
     if(samp.length<5)return;
     const lo=Math.min(...samp),hi=Math.max(...samp);
     const bw=Math.max((hi-lo)/22,.001);
@@ -1372,23 +1379,24 @@ function buildTracePlots(p){
       CH[id].data.datasets[0].data=ds[0].data;
       CH[id].data.datasets[0].backgroundColor=col+'55';
       CH[id].data.datasets[0].borderColor=col;
+      themeScales(CH[id]);
       CH[id].update('none');return;
     }
     CH[id]=new Chart(document.getElementById(id),{type:'bar',data:{datasets:ds},
       options:{responsive:true,maintainAspectRatio:false,animation:false,
         plugins:{legend:{display:false}},
-        scales:{x:{type:'linear',grid:{color:g},ticks:{font:{family:'"DM Mono",monospace',size:11},color:t,maxTicksLimit:5}},
-                y:{grid:{color:g},ticks:{font:{family:'"DM Mono",monospace',size:11},color:t,maxTicksLimit:3}}}}});
+        scales:{x:{type:'linear',title:axT(xl,t),grid:{color:g},ticks:{font:{family:'"DM Mono",monospace',size:11},color:t,maxTicksLimit:5}},
+                y:{title:axT('Dichte',t),grid:{color:g},ticks:{font:{family:'"DM Mono",monospace',size:11},color:t,maxTicksLimit:3}}}}});
   }
 
   const allB=chain.map(c=>c.b), allS=chain.map(c=>c.s);
   const sampB=chain.slice(burnN).filter((c,i,a)=>i===0||c.b!==a[i-1].b).map(c=>c.b);
   const sampS=chain.slice(burnN).filter((c,i,a)=>i===0||c.s!==a[i-1].s).map(c=>c.s);
 
-  makeTrace('cTraceB', allB, p.b, cv('--accent3'));
-  makeTrace('cTraceS', allS, p.s, cv('--accent2'));
-  makeHist('cHistB', sampB, cv('--accent3'));
-  makeHist('cHistS', sampS, cv('--accent2'));
+  makeTrace('cTraceB', allB, p.b, cv('--accent3'), 'β');
+  makeTrace('cTraceS', allS, p.s, cv('--accent2'), 'σ');
+  makeHist('cHistB', sampB, cv('--accent3'), 'β');
+  makeHist('cHistS', sampS, cv('--accent2'), 'σ');
 }
 
 // ── toggles ───────────────────────────────────────────
