@@ -173,6 +173,20 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
 @media (prefers-reduced-motion:reduce){.tut-ctl{animation:none}}
 /* panel spotlight */
 .spotlight{outline:2px solid var(--tp-col,var(--accent2));outline-offset:3px;transition:outline .25s}
+/* "Was nehmen wir mit?" — eigener, aufklappbarer Bereich unter dem Schritt; sammelt pro Schritt die zentrale Erkenntnis */
+.tp-take{margin:.2rem .8rem .7rem;border:1.5px solid var(--grid);background:var(--panel)}
+.tp-take-h{display:flex;align-items:baseline;gap:.45rem;width:100%;padding:.45rem .65rem;background:none;border:0;cursor:pointer;
+  font-family:'DM Mono',monospace;color:var(--ink2);text-align:left}
+.tp-take-h:disabled{cursor:default}
+.tp-take-h:hover:not(:disabled) .tp-lbl{text-decoration:underline}
+.tp-take-h .tp-lbl{margin:0}
+.tp-take-arr{font-size:.7rem;color:var(--tp-col,var(--prior))}
+.tp-take-body{padding:.35rem .65rem .2rem;border-top:1px solid var(--grid)}
+.tp-take ol{list-style:none;margin:0;padding:0}
+.tp-take li{font-size:.68rem;line-height:1.65;color:var(--ink2);margin-bottom:.5rem;padding-left:.55rem;border-left:2px solid var(--grid)}
+.tp-take li.cur{border-left-color:var(--tp-col,var(--prior))}
+.tp-take li b{color:var(--ink)}
+body.tut-on.tut-min .tut-panel .tp-take{display:none}
 /* below 1280px: bottom sheet */
 @media(max-width:1279px){
   :root{--sheet-h:min(40vh,360px)}
@@ -509,9 +523,15 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
       <button class="tp-reveal" id="tp-reveal" onclick="tutReveal()" aria-expanded="false">What does it show? ▸</button>
       <div class="tp-interp" id="tp-interp" hidden></div>
     </div>
+    <div class="tp-take" id="tp-take">
+      <button class="tp-take-h" id="tp-take-toggle" onclick="tutToggleTake()" aria-expanded="false" aria-controls="tp-take-body"><span class="tp-take-arr" id="tp-take-arr">▸</span><span class="tp-lbl" id="tp-take-lbl">What do we take away?</span></button>
+      <div class="tp-take-body" id="tp-take-body" hidden>
+        <ol id="tp-take-list"></ol>
+      </div>
+    </div>
     <div class="tp-foot">
       <button class="tp-btn" id="tp-prev" onclick="tutNav(-1)">◀ Back</button>
-      <button class="tp-btn" onclick="tutResetStep()" title="Reset the sliders to this step’s starting values" aria-label="Reset step">↺</button>
+      <button class="tp-btn" id="tp-reset" onclick="tutResetStep()" title="Reset the sliders to this step’s starting values" aria-label="Reset step">↺</button>
       <button class="tp-btn primary" id="tp-next" onclick="tutNav(1)">Next ▶</button>
     </div>
     <div class="tp-hint">Keys ← / → to page · sliders and switches stay freely usable</div>
@@ -1487,37 +1507,51 @@ const TUT_STEPS=[
     title:'Scenario — the example is loaded',
     action:'Nothing to set. On the left under “True Parameters” (highlighted) you find the values from which the 30 people were simulated: α = 0, β = −0.8, σ = 0.6.',
     obs:'In the “Prior → Posterior” panel: the <b>red dashed line</b> is the true line, and the points scatter around it. The <b>green line</b> is the estimate from the data.',
-    interp:'You only know the red line because the data are simulated — in a real study it would be unknown. In the next steps you will see how well the posterior recovers it, and what that depends on: the prior, n and outliers.' },
+    interp:'You only know the red line because the data are simulated — in a real study it would be unknown. In the next steps you will see how well the posterior recovers it, and what that depends on: the prior, n and outliers.',
+    takeT:'Model &amp; parameters',
+    take:'Only with simulated data do we know the true relationship. How well the posterior reconstructs it depends on the prior, the sample size and the properties of the data.' },
   { phase:'prior', spotlight:'cPrior', controls:['spsb'], state:{},
     title:GL.ppc+'Prior predictive check</a> — which slopes does the prior consider possible?',
     action:'Move <b>σ_β</b> (highlighted) from 1 to <b>5</b>, then to <b>0.3</b>. Imagine you do not know the data yet — only your theory.',
     obs:'How widely do the 60 lines fan out in the “Prior Predictive Check” panel?',
-    interp:'If x and y have the same spread (z-scores), β is the correlation and lies between −1 and 1. <b>σ_β = 5</b> considers slopes of ±10 plausible — absurd for these data. <b>σ_β = 0.3</b>, on the other hand, almost rules out a strong effect like −0.8 (it would lie almost 3 prior SDs away from 0). A prior like N(0, 0.5) to N(0, 1) is a sensible, weakly informative compromise.' },
+    interp:'If x and y have the same spread (z-scores), β is the correlation and lies between −1 and 1. <b>σ_β = 5</b> considers slopes of ±10 plausible — absurd for these data. <b>σ_β = 0.3</b>, on the other hand, almost rules out a strong effect like −0.8 (it would lie almost 3 prior SDs away from 0). A prior like N(0, 0.5) to N(0, 1) is a sensible, weakly informative compromise.',
+    takeT:'Prior predictive check',
+    take:'The larger the prior SD of β, the more extreme slopes are considered plausible. A prior that is too narrow can strongly restrict plausible effects, a prior that is too wide lets implausible effects in.' },
   { phase:'prior', spotlight:'mB', controls:['btn-regen'], state:{},
     title:GL.prior+'Prior</a> → '+GL.post+'posterior</a> — what do we learn from the data?',
     action:'The prior is neutral again: β ~ N(0, 1). In the “Slope β” marginal distribution, compare the blue prior curve with the green posterior curve. Then click <b>⟳ New Data</b> (highlighted) a few times.',
     obs:'Where is the posterior, how wide is it — and does it contain the true value −0.8? How much does it move with each new sample?',
-    interp:'The data pull the posterior away from the prior mean 0 towards the true value and make it much narrower: “somewhere between −2 and 2” becomes “roughly −0.6 to −1.1”. Where does the ±2 come from? For a normal distribution, about 95 % of the probability mass lies within μ ± 1.96 · σ, so here 0 ± 1.96 · 1 ≈ [−2; 2] (<a class="glo-link" href="Glossar.html#gl-zwei-sigma-regel" target="_blank" title="Rule of thumb for normally distributed quantities: about 95 % of the probability mass lies within μ ± 2σ (more exactly ±1.96σ) — a 95 % interval you can estimate in your head." style="color:inherit">two-sigma rule</a>: as a mental shortcut simply mean ± 2 SD). The same holds for the posterior: −0.86 ± 2 · 0.14 ≈ [−1.1; −0.6]. Each new sample shifts it a little — the posterior describes the uncertainty that follows from exactly these 30 people.' },
+    interp:'The data pull the posterior away from the prior mean 0 towards the true value and make it much narrower: “somewhere between −2 and 2” becomes “roughly −0.6 to −1.1”. Where does the ±2 come from? For a normal distribution, about 95 % of the probability mass lies within μ ± 1.96 · σ, so here 0 ± 1.96 · 1 ≈ [−2; 2] (<a class="glo-link" href="Glossar.html#gl-zwei-sigma-regel" target="_blank" title="Rule of thumb for normally distributed quantities: about 95 % of the probability mass lies within μ ± 2σ (more exactly ±1.96σ) — a 95 % interval you can estimate in your head." style="color:inherit">two-sigma rule</a>: as a mental shortcut simply mean ± 2 SD). The same holds for the posterior: −0.86 ± 2 · 0.14 ≈ [−1.1; −0.6]. Each new sample shifts it a little — the posterior describes the uncertainty that follows from exactly these 30 people.',
+    takeT:'Prior → posterior',
+    take:'The posterior combines prior and likelihood. Informative data can shift it away from the prior and reduce its uncertainty.' },
   { phase:'prior', spotlight:'mB', controls:['sn','spsb'], state:{spsb:0.2},
     title:'Sample size — when do the data win?',
     action:'A <b>skeptical prior</b> is set: β ~ N(0, 0.2) — “effects are usually small”. Move <b>n</b> (highlighted) to <b>5</b>, then to <b>100</b>.',
     obs:'Where is the posterior for β at n = 5, at n = 30 and at n = 100? How close does it get to the true value −0.8?',
-    interp:'At <b>n = 5</b> the skeptical prior still holds the posterior clearly towards 0. With every additional person the likelihood gains weight; at <b>n = 100</b> the posterior lies close to −0.8. Rule of thumb: the more data, the less the result depends on the prior.' },
+    interp:'At <b>n = 5</b> the skeptical prior still holds the posterior clearly towards 0. With every additional person the likelihood gains weight; at <b>n = 100</b> the posterior lies close to −0.8. Rule of thumb: the more data, the less the result depends on the prior.',
+    takeT:'Sample size',
+    take:'With a larger sample, other things being equal, the posterior usually becomes narrower and the relative influence of the prior smaller.' },
   { phase:'robust', spotlight:'cPost', controls:['btn-out-sb'], state:{},
     title:'Outliers — what do two extreme cases do?',
     action:'Click <b>⚡ Outliers</b> (highlighted). The likelihood stays normal.',
     obs:'Two points turn red: one person with very little sleep and paradoxically low stress, one with a lot of sleep and paradoxically high stress. What happens to the green line and to the posterior for β?',
-    interp:'The normal distribution treats large deviations as extremely unlikely and therefore “bends” the line towards the outliers. Two people are enough to flatten the slope considerably (β ≈ −0.3 instead of −0.8) — the 95 % interval now even includes 0, although 28 people show the true relationship.' },
+    interp:'The normal distribution treats large deviations as extremely unlikely and therefore “bends” the line towards the outliers. Two people are enough to flatten the slope considerably (β ≈ −0.3 instead of −0.8) — the 95 % interval now even includes 0, although 28 people show the true relationship.',
+    takeT:'Outliers',
+    take:'Because the normal likelihood penalizes large deviations strongly, even a few outliers can shift the regression line considerably and increase the uncertainty of the parameter estimate.' },
   { phase:'robust', spotlight:'mB', controls:['sel-lik','nu-g'], state:{out:true},
     title:'Robust estimation with '+GL.st+'Student-t</a>',
     action:'The outliers are active. Set the <b>likelihood function</b> (highlighted) to “Student-t” with ν = 4. Then try <b>ν = 1</b> and <b>ν = 30</b>.',
     obs:'How does the posterior for β change compared with the normal likelihood? What happens at ν = 1 ('+GL.cauchy+'Cauchy</a>) and at ν = 30?',
-    interp:'Student-t has heavier tails: large deviations are not “almost impossible” there, so the outliers pull the line much less towards themselves — β moves clearly back towards −0.8. ν = 1 is the most robust, ν = 30 behaves almost like the normal distribution. ν = 4 is a commonly used robust default (Lange, Little &amp; Taylor, 1989).' },
+    interp:'Student-t has heavier tails: large deviations are not “almost impossible” there, so the outliers pull the line much less towards themselves — β moves clearly back towards −0.8. ν = 1 is the most robust, ν = 30 behaves almost like the normal distribution. ν = 4 is a commonly used robust default (Lange, Little &amp; Taylor, 1989).',
+    takeT:'Student-t likelihood',
+    take:'Smaller degrees of freedom ν allow heavier tails. Heavier tails reduce the influence of outliers on the parameter estimate. The smaller ν, the more robust the estimate; the larger ν, the more similar to the normal distribution.' },
   { phase:'mcmc', spotlight:'mcmc-canvas', controls:['mbtn-run','mcmc-speed-wrap'], state:{},
     title:GL.mcmc+'MCMC</a> — how the computer finds the posterior',
     action:'In the MCMC panel, click <b>▶ Start</b> (highlighted). Increase the <b>speed</b> if it is too slow for you.',
     obs:'Heatmap: where is the posterior high? '+GL.trace+'Trace plots</a>: after a short while, does the chain jump back and forth evenly? Histograms: do they resemble the posterior curves above?',
-    interp:'The sampler has no formula for the posterior — step by step it tries new values and keeps them with a probability that depends on prior × likelihood. After enough steps the samples represent the posterior. This is exactly how brms and Stan work, only with all parameters at once and a more efficient algorithm.' }
+    interp:'The sampler has no formula for the posterior — step by step it tries new values and keeps them with a probability that depends on prior × likelihood. After enough steps the samples represent the posterior. This is exactly how brms and Stan work, only with all parameters at once and a more efficient algorithm.',
+    takeT:'MCMC',
+    take:'If the posterior cannot be computed directly, it can be approximated by repeatedly proposing and probabilistically accepting parameter values. In the long run, the distribution of the samples corresponds to the posterior.' }
 ];
 
 let tutActive=false,tutStep=0;
@@ -1542,7 +1576,7 @@ function tutBuildDots(){
 function startTutorial(){
   if(introOpen)toggleIntroDetail();
   if(!document.getElementById('tp-dots').children.length)tutBuildDots();
-  tutActive=true;
+  tutActive=true;tutTakeOpen=false;
   document.body.classList.add('tut-on');
   document.body.classList.remove('tut-min');
   document.getElementById('shell').scrollTo({top:0,behavior:'smooth'});
@@ -1582,11 +1616,26 @@ function tutGo(step){
   document.getElementById('tut-panel').scrollTop=0;
   tutApplyState(step);
   tutMark(s);
+  tutRenderTake();
 }
 function tutNav(dir){
   const next=tutStep+dir;
   if(next>=TUT_STEPS.length){endTutorial();return}
   if(next>=0)tutGo(next);
+}
+
+// ── „Was nehmen wir mit?“: eigener Kasten, jederzeit aufklappbar; zeigt die zentrale Erkenntnis des aktuellen Schritts ──
+let tutTakeOpen=false;
+function tutApplyTakeOpen(){
+  document.getElementById('tp-take-body').hidden=!tutTakeOpen;
+  document.getElementById('tp-take-toggle').setAttribute('aria-expanded',String(tutTakeOpen));
+  document.getElementById('tp-take-arr').textContent=tutTakeOpen?'▾':'▸';
+}
+function tutToggleTake(){tutTakeOpen=!tutTakeOpen;tutApplyTakeOpen()}
+function tutRenderTake(){
+  const i=tutStep,s=TUT_STEPS[i];
+  document.getElementById('tp-take-list').innerHTML=[`<li class="cur"><b>${i+1} ${s.takeT}:</b> ${s.take}</li>`].join('');
+  tutApplyTakeOpen();
 }
 function tutResetStep(){tutApplyState(tutStep)}
 function tutReveal(){

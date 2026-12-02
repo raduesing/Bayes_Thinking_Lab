@@ -173,6 +173,20 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
 @media (prefers-reduced-motion:reduce){.tut-ctl{animation:none}}
 /* panel spotlight */
 .spotlight{outline:2px solid var(--tp-col,var(--accent2));outline-offset:3px;transition:outline .25s}
+/* "Was nehmen wir mit?" — eigener, aufklappbarer Bereich unter dem Schritt; sammelt pro Schritt die zentrale Erkenntnis */
+.tp-take{margin:.2rem .8rem .7rem;border:1.5px solid var(--grid);background:var(--panel)}
+.tp-take-h{display:flex;align-items:baseline;gap:.45rem;width:100%;padding:.45rem .65rem;background:none;border:0;cursor:pointer;
+  font-family:'DM Mono',monospace;color:var(--ink2);text-align:left}
+.tp-take-h:disabled{cursor:default}
+.tp-take-h:hover:not(:disabled) .tp-lbl{text-decoration:underline}
+.tp-take-h .tp-lbl{margin:0}
+.tp-take-arr{font-size:.7rem;color:var(--tp-col,var(--prior))}
+.tp-take-body{padding:.35rem .65rem .2rem;border-top:1px solid var(--grid)}
+.tp-take ol{list-style:none;margin:0;padding:0}
+.tp-take li{font-size:.68rem;line-height:1.65;color:var(--ink2);margin-bottom:.5rem;padding-left:.55rem;border-left:2px solid var(--grid)}
+.tp-take li.cur{border-left-color:var(--tp-col,var(--prior))}
+.tp-take li b{color:var(--ink)}
+body.tut-on.tut-min .tut-panel .tp-take{display:none}
 /* below 1280px: bottom sheet */
 @media(max-width:1279px){
   :root{--sheet-h:min(40vh,360px)}
@@ -509,9 +523,15 @@ body.tut-on .tut-panel{display:flex;flex-direction:column;position:sticky;top:0;
       <button class="tp-reveal" id="tp-reveal" onclick="tutReveal()" aria-expanded="false">Was zeigt sich? ▸</button>
       <div class="tp-interp" id="tp-interp" hidden></div>
     </div>
+    <div class="tp-take" id="tp-take">
+      <button class="tp-take-h" id="tp-take-toggle" onclick="tutToggleTake()" aria-expanded="false" aria-controls="tp-take-body"><span class="tp-take-arr" id="tp-take-arr">▸</span><span class="tp-lbl" id="tp-take-lbl">Was nehmen wir mit?</span></button>
+      <div class="tp-take-body" id="tp-take-body" hidden>
+        <ol id="tp-take-list"></ol>
+      </div>
+    </div>
     <div class="tp-foot">
       <button class="tp-btn" id="tp-prev" onclick="tutNav(-1)">◀ Zurück</button>
-      <button class="tp-btn" onclick="tutResetStep()" title="Regler auf die Ausgangswerte dieses Schritts zurücksetzen" aria-label="Schritt zurücksetzen">↺</button>
+      <button class="tp-btn" id="tp-reset" onclick="tutResetStep()" title="Regler auf die Ausgangswerte dieses Schritts zurücksetzen" aria-label="Schritt zurücksetzen">↺</button>
       <button class="tp-btn primary" id="tp-next" onclick="tutNav(1)">Weiter ▶</button>
     </div>
     <div class="tp-hint">Tasten ← / → blättern · Regler und Schalter bleiben frei bedienbar</div>
@@ -1487,37 +1507,51 @@ const TUT_STEPS=[
     title:'Szenario — das Beispiel ist geladen',
     action:'Nichts einstellen. Links unter „Wahre Parameter“ (markiert) stehen die Werte, aus denen die 30 Personen simuliert wurden: α = 0, β = −0.8, σ = 0.6.',
     obs:'Im Panel „Prior → Posterior“: Die <b>rote gestrichelte Linie</b> ist die wahre Gerade, die Punkte streuen um sie. Die <b>grüne Linie</b> ist die Schätzung aus den Daten.',
-    interp:'Die rote Linie kennst du nur, weil die Daten simuliert sind — in einer echten Studie wäre sie unbekannt. In den nächsten Schritten siehst du, wie gut der Posterior sie wiederfindet und wovon das abhängt: vom Prior, von n und von Ausreißern.' },
+    interp:'Die rote Linie kennst du nur, weil die Daten simuliert sind — in einer echten Studie wäre sie unbekannt. In den nächsten Schritten siehst du, wie gut der Posterior sie wiederfindet und wovon das abhängt: vom Prior, von n und von Ausreißern.',
+    takeT:'Modell &amp; Parameter',
+    take:'Nur bei simulierten Daten kennen wir den wahren Zusammenhang. Wie gut der Posterior diesen rekonstruiert, hängt vom Prior, der Stichprobengröße und den Eigenschaften der Daten ab.' },
   { phase:'prior', spotlight:'cPrior', controls:['spsb'], state:{},
     title:GL.ppc+'Prior Predictive Check</a> — welche Steigungen hält der Prior für möglich?',
     action:'Bewege <b>σ_β</b> (markiert) von 1 auf <b>5</b>, dann auf <b>0.3</b>. Stell dir vor, du kennst die Daten noch nicht — nur deine Theorie.',
     obs:'Wie breit fächern die 60 Geraden im Panel „Prior Predictive Check“ auf?',
-    interp:'Haben x und y dieselbe Streuung (z-Werte), ist β die Korrelation und liegt zwischen −1 und 1. <b>σ_β = 5</b> hält Steigungen von ±10 für plausibel — für diese Daten absurd. <b>σ_β = 0.3</b> schließt dagegen einen starken Effekt wie −0.8 fast aus (er läge fast 3 Prior-SD von 0 entfernt). Ein Prior wie N(0, 0.5) bis N(0, 1) ist ein sinnvoller, schwach-informativer Kompromiss.' },
+    interp:'Haben x und y dieselbe Streuung (z-Werte), ist β die Korrelation und liegt zwischen −1 und 1. <b>σ_β = 5</b> hält Steigungen von ±10 für plausibel — für diese Daten absurd. <b>σ_β = 0.3</b> schließt dagegen einen starken Effekt wie −0.8 fast aus (er läge fast 3 Prior-SD von 0 entfernt). Ein Prior wie N(0, 0.5) bis N(0, 1) ist ein sinnvoller, schwach-informativer Kompromiss.',
+    takeT:'Prior Predictive Check',
+    take:'Je größer die Prior-SD von β, desto extremere Steigungen werden als plausibel erachtet. Ein zu enger Prior kann plausible Effekte stark einschränken, ein zu breiter Prior lässt unplausible Effekte zu.' },
   { phase:'prior', spotlight:'mB', controls:['btn-regen'], state:{},
     title:GL.prior+'Prior</a> → '+GL.post+'Posterior</a> — was lernen wir aus den Daten?',
     action:'Der Prior ist wieder neutral: β ~ N(0, 1). Vergleiche in der Marginalverteilung „Slope β“ die blaue Prior-Kurve mit der grünen Posterior-Kurve. Klicke dann ein paarmal <b>⟳ Neue Daten</b> (markiert).',
     obs:'Wo liegt der Posterior, wie breit ist er — und liegt der wahre Wert −0.8 darin? Wie stark wandert er mit jeder neuen Stichprobe?',
-    interp:'Die Daten ziehen den Posterior vom Prior-Mittel 0 weg zum wahren Wert und machen ihn viel schmaler: Aus „irgendwo zwischen −2 und 2“ wird „ungefähr −0.6 bis −1.1“. Woher kommt das ±2? Bei einer Normalverteilung liegen ca. 95 % der Wahrscheinlichkeitsmasse innerhalb von μ ± 1,96 · σ, hier also 0 ± 1,96 · 1 ≈ [−2; 2] (<a class="glo-link" href="Glossar.html#gl-zwei-sigma-regel" target="_blank" title="Faustregel für normalverteilte Größen: ca. 95 % der Wahrscheinlichkeitsmasse liegen innerhalb von μ ± 2σ (genauer ±1,96σ) — so lässt sich ein 95-%-Intervall im Kopf abschätzen." style="color:inherit">Zwei-Sigma-Regel</a>: im Kopf einfach Mittelwert ± 2 SD). Für den Posterior gilt dasselbe: −0.86 ± 2 · 0.14 ≈ [−1.1; −0.6]. Jede neue Stichprobe verschiebt ihn ein wenig — der Posterior beschreibt die Unsicherheit, die aus genau diesen 30 Personen folgt.' },
+    interp:'Die Daten ziehen den Posterior vom Prior-Mittel 0 weg zum wahren Wert und machen ihn viel schmaler: Aus „irgendwo zwischen −2 und 2“ wird „ungefähr −0.6 bis −1.1“. Woher kommt das ±2? Bei einer Normalverteilung liegen ca. 95 % der Wahrscheinlichkeitsmasse innerhalb von μ ± 1,96 · σ, hier also 0 ± 1,96 · 1 ≈ [−2; 2] (<a class="glo-link" href="Glossar.html#gl-zwei-sigma-regel" target="_blank" title="Faustregel für normalverteilte Größen: ca. 95 % der Wahrscheinlichkeitsmasse liegen innerhalb von μ ± 2σ (genauer ±1,96σ) — so lässt sich ein 95-%-Intervall im Kopf abschätzen." style="color:inherit">Zwei-Sigma-Regel</a>: im Kopf einfach Mittelwert ± 2 SD). Für den Posterior gilt dasselbe: −0.86 ± 2 · 0.14 ≈ [−1.1; −0.6]. Jede neue Stichprobe verschiebt ihn ein wenig — der Posterior beschreibt die Unsicherheit, die aus genau diesen 30 Personen folgt.',
+    takeT:'Prior → Posterior',
+    take:'Der Posterior kombiniert Prior und Likelihood. Informative Daten können ihn gegenüber dem Prior verschieben und seine Unsicherheit reduzieren.' },
   { phase:'prior', spotlight:'mB', controls:['sn','spsb'], state:{spsb:0.2},
     title:'Stichprobengröße — wann setzen sich die Daten durch?',
     action:'Ein <b>skeptischer Prior</b> ist gesetzt: β ~ N(0, 0.2) — „Effekte sind meist klein“. Verschiebe <b>n</b> (markiert) auf <b>5</b>, dann auf <b>100</b>.',
     obs:'Wo liegt der Posterior für β bei n = 5, wo bei n = 30 und bei n = 100? Wie nah kommt er dem wahren Wert −0.8?',
-    interp:'Bei <b>n = 5</b> hält der skeptische Prior den Posterior noch deutlich in Richtung 0. Mit jeder Person bekommt die Likelihood mehr Gewicht; bei <b>n = 100</b> liegt der Posterior nahe −0.8. Faustregel: Je mehr Daten, desto weniger hängt das Ergebnis vom Prior ab.' },
+    interp:'Bei <b>n = 5</b> hält der skeptische Prior den Posterior noch deutlich in Richtung 0. Mit jeder Person bekommt die Likelihood mehr Gewicht; bei <b>n = 100</b> liegt der Posterior nahe −0.8. Faustregel: Je mehr Daten, desto weniger hängt das Ergebnis vom Prior ab.',
+    takeT:'Stichprobengröße',
+    take:'Je größer die Stichprobe bei sonst gleichen Bedingungen, desto schmaler wird in der Regel der Posterior und desto geringer wird der relative Einfluss des Priors.' },
   { phase:'robust', spotlight:'cPost', controls:['btn-out-sb'], state:{},
     title:'Ausreißer — was passiert mit zwei Extremfällen?',
     action:'Klicke <b>⚡ Ausreißer</b> (markiert). Die Likelihood bleibt normalverteilt.',
     obs:'Zwei Punkte werden rot: eine Person mit sehr wenig Schlaf und paradox niedrigem Stress, eine mit sehr viel Schlaf und paradox hohem Stress. Was passiert mit der grünen Linie und dem Posterior für β?',
-    interp:'Die Normalverteilung hält große Abweichungen für extrem unwahrscheinlich und „biegt“ die Gerade deshalb zu den Ausreißern hin. Zwei Personen genügen, um die Steigung deutlich abzuflachen (β ≈ −0.3 statt −0.8) — das 95 %-Intervall schließt jetzt sogar 0 ein, obwohl 28 Personen den wahren Zusammenhang zeigen.' },
+    interp:'Die Normalverteilung hält große Abweichungen für extrem unwahrscheinlich und „biegt“ die Gerade deshalb zu den Ausreißern hin. Zwei Personen genügen, um die Steigung deutlich abzuflachen (β ≈ −0.3 statt −0.8) — das 95 %-Intervall schließt jetzt sogar 0 ein, obwohl 28 Personen den wahren Zusammenhang zeigen.',
+    takeT:'Ausreißer',
+    take:'Da die Normal-Likelihood große Abweichungen stark bestraft, können bereits wenige Ausreißer die Regressionsgerade erheblich verschieben und die Unsicherheit der Parameterschätzung erhöhen.' },
   { phase:'robust', spotlight:'mB', controls:['sel-lik','nu-g'], state:{out:true},
     title:'Robust schätzen mit '+GL.st+'Student-t</a>',
     action:'Die Ausreißer sind aktiv. Stelle die <b>Likelihood-Funktion</b> (markiert) auf „Student-t“ mit ν = 4. Probiere dann <b>ν = 1</b> und <b>ν = 30</b>.',
     obs:'Wie verändert sich der Posterior für β gegenüber der Normal-Likelihood? Was passiert bei ν = 1 ('+GL.cauchy+'Cauchy</a>) und bei ν = 30?',
-    interp:'Student-t hat schwerere Ränder: Große Abweichungen sind dort nicht „fast unmöglich“, deshalb ziehen die Ausreißer die Gerade viel weniger zu sich — β rückt wieder deutlich in Richtung −0.8. ν = 1 ist am robustesten, ν = 30 verhält sich fast wie die Normalverteilung. ν = 4 ist ein häufig genutzter robuster Standard (Lange, Little &amp; Taylor, 1989).' },
+    interp:'Student-t hat schwerere Ränder: Große Abweichungen sind dort nicht „fast unmöglich“, deshalb ziehen die Ausreißer die Gerade viel weniger zu sich — β rückt wieder deutlich in Richtung −0.8. ν = 1 ist am robustesten, ν = 30 verhält sich fast wie die Normalverteilung. ν = 4 ist ein häufig genutzter robuster Standard (Lange, Little &amp; Taylor, 1989).',
+    takeT:'Student-t-Likelihood',
+    take:'Kleinere Freiheitsgrade ν ermöglichen schwerere Verteilungsränder. Schwerere Verteilungsränder reduzieren den Einfluss von Ausreißern auf die Parameterschätzung. Je kleiner ν, desto robuster die Schätzung; je größer ν, desto ähnlicher der Normalverteilung.' },
   { phase:'mcmc', spotlight:'mcmc-canvas', controls:['mbtn-run','mcmc-speed-wrap'], state:{},
     title:GL.mcmc+'MCMC</a> — wie der Computer den Posterior findet',
     action:'Klicke im MCMC-Panel auf <b>▶ Start</b> (markiert). Erhöhe das <b>Tempo</b>, wenn es dir zu langsam ist.',
     obs:'Heatmap: Wo ist der Posterior hoch? '+GL.trace+'Trace-Plots</a>: Springt die Kette nach kurzer Zeit gleichmäßig hin und her? Histogramme: Ähneln sie den Posterior-Kurven oben?',
-    interp:'Der Sampler kennt keine Formel für den Posterior — er probiert Schritt für Schritt neue Werte und behält sie mit einer Wahrscheinlichkeit, die von Prior × Likelihood abhängt. Nach genügend Schritten bilden die Samples den Posterior ab. Genau so arbeiten brms und Stan, nur mit allen Parametern gleichzeitig und einem effizienteren Algorithmus.' }
+    interp:'Der Sampler kennt keine Formel für den Posterior — er probiert Schritt für Schritt neue Werte und behält sie mit einer Wahrscheinlichkeit, die von Prior × Likelihood abhängt. Nach genügend Schritten bilden die Samples den Posterior ab. Genau so arbeiten brms und Stan, nur mit allen Parametern gleichzeitig und einem effizienteren Algorithmus.',
+    takeT:'MCMC',
+    take:'Ist der Posterior nicht direkt berechenbar, kann er durch wiederholtes Vorschlagen und probabilistisches Akzeptieren von Parameterwerten angenähert werden. Die Verteilung der Samples entspricht langfristig dem Posterior.' }
 ];
 
 let tutActive=false,tutStep=0;
@@ -1542,7 +1576,7 @@ function tutBuildDots(){
 function startTutorial(){
   if(introOpen)toggleIntroDetail();
   if(!document.getElementById('tp-dots').children.length)tutBuildDots();
-  tutActive=true;
+  tutActive=true;tutTakeOpen=false;
   document.body.classList.add('tut-on');
   document.body.classList.remove('tut-min');
   document.getElementById('shell').scrollTo({top:0,behavior:'smooth'});
@@ -1582,11 +1616,26 @@ function tutGo(step){
   document.getElementById('tut-panel').scrollTop=0;
   tutApplyState(step);
   tutMark(s);
+  tutRenderTake();
 }
 function tutNav(dir){
   const next=tutStep+dir;
   if(next>=TUT_STEPS.length){endTutorial();return}
   if(next>=0)tutGo(next);
+}
+
+// ── „Was nehmen wir mit?“: eigener Kasten, jederzeit aufklappbar; zeigt die zentrale Erkenntnis des aktuellen Schritts ──
+let tutTakeOpen=false;
+function tutApplyTakeOpen(){
+  document.getElementById('tp-take-body').hidden=!tutTakeOpen;
+  document.getElementById('tp-take-toggle').setAttribute('aria-expanded',String(tutTakeOpen));
+  document.getElementById('tp-take-arr').textContent=tutTakeOpen?'▾':'▸';
+}
+function tutToggleTake(){tutTakeOpen=!tutTakeOpen;tutApplyTakeOpen()}
+function tutRenderTake(){
+  const i=tutStep,s=TUT_STEPS[i];
+  document.getElementById('tp-take-list').innerHTML=[`<li class="cur"><b>${i+1} ${s.takeT}:</b> ${s.take}</li>`].join('');
+  tutApplyTakeOpen();
 }
 function tutResetStep(){tutApplyState(tutStep)}
 function tutReveal(){
