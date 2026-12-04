@@ -750,6 +750,9 @@ canvas {
   font-size: .65rem; color: var(--ink2);
 }
 #intro-toggle-btn .tarr{display:inline-block;width:1em;text-align:center}
+@keyframes gbPulse{0%,100%{opacity:1;stroke-width:2.8}50%{opacity:.2;stroke-width:4.6}}
+.gb-pulse{animation:gbPulse 1.3s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){.gb-pulse{animation:none}}
 </style>
 </head>
 <body>
@@ -5860,7 +5863,7 @@ const DAG_INFO = {
  },
  "frontdoor": {
   "title": "Front Door: Rauchen → Zellschaden",
-  "story": "Eine ungemessene Größe (Genotyp) beeinflusst Rauchen und Zellschaden. Rauchen wirkt aber über einen messbaren Mechanismus (Teerablagerung) auf den Zellschaden, und der Genotyp wirkt nicht auf den Teer.",
+  "story": "Eine ungemessene Größe (Genotyp) beeinflusst Rauchen und Zellschaden. Rauchen wirkt aber über einen messbaren Mechanismus (Teerablagerung) auf den Zellschaden, und der Genotyp wirkt nicht auf den Teer. Teer spielt dabei zwei Rollen: Zuerst ist es der <em>Outcome</em> (wirkt Rauchen auf Teer?), danach die <em>Exposition</em> (wirkt Teer auf den Zellschaden?). Beide Teilschritte sind für sich unverzerrt; zusammen ergeben sie den Effekt von Rauchen auf Zellschaden.",
   "trap": "Gegen den Genotyp ist keine Adjustierung möglich (<code>Rauchen ← Genotyp → Zellschaden</code>), weil er nicht messbar ist. Der Zusammenhang von Rauchen und Zellschaden ist also verfälscht.",
   "rows": [
    [
@@ -5880,9 +5883,10 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Schätze den Effekt von Rauchen auf Teer: <code>Teer ~ Rauchen</code> → a.",
-   "Schätze den Effekt von Teer auf Zellschaden <em>mit Rauchen kontrolliert</em>: <code>Zellschaden ~ Teer + Rauchen</code> → b. (Rauchen blockt hier den Umweg über den Genotyp.)",
-   "Der Gesamteffekt ist a · b. Der Code liefert glmmTMB- und brms-Varianten."
+   "Teil 1 — Teer ist der Outcome: Schätze den Effekt von Rauchen auf Teer: <code>Teer ~ Rauchen</code> → a. Das ist unverzerrt, weil der Genotyp nicht auf Teer wirkt (der Umweg über Zellschaden ist durch den Collider blockiert).",
+   "Teil 2 — jetzt wechselt Teer die Rolle und wird zur Exposition: Schätze den Effekt von Teer auf Zellschaden <em>mit Rauchen kontrolliert</em>: <code>Zellschaden ~ Teer + Rauchen</code> → b. (Rauchen blockt hier den Umweg Teer ← Rauchen ← Genotyp → Zellschaden.)",
+   "Der Gesamteffekt ist a · b: zwei unverzerrte Teileffekte ergeben zusammen den Effekt von Rauchen auf Zellschaden. Der Code liefert glmmTMB- und brms-Varianten.",
+   "Nicht mit 2SLS verwechseln, auch wenn es ähnlich aussieht: Bei Instrumentalvariablen wird die Exposition aus dem Instrument <em>vorhergesagt</em> und nur der vorhergesagte Teil weiterverwendet. Hier wird Teer nicht vorhergesagt, sondern mit seinen echten Werten genutzt, und es wird für Rauchen kontrolliert. Auch die Annahmen sind andere: Der Effekt muss vollständig über Teer laufen (kein direkter Pfeil Rauchen → Zellschaden), statt eine Ausschlussrestriktion für ein Instrument zu erfüllen."
   ],
   "terms": [
    "frontdoor",
@@ -5893,7 +5897,7 @@ const DAG_INFO = {
    "Seitenleiste: „Front Door (Serielle Mediation): Teer“."
   ],
   "ref": "Pearl (2009), Kap. 3.3; McElreath (2020), Kap. 14.3.2; Pearl, Glymour & Jewell (2016)",
-  "recipe": "a = Effekt von Rauchen auf Teer, b = Effekt von Teer auf Zellschaden (mit Rauchen kontrolliert). Gesamteffekt = a · b."
+  "recipe": "a = Effekt von Rauchen auf Teer (Teer als Outcome), b = Effekt von Teer auf Zellschaden (Teer als Exposition, mit Rauchen kontrolliert). Gesamteffekt = a · b."
  },
  "mosquito": {
   "title": "Moskitonetz → Malaria (Vorlesungsbeispiel)",
@@ -6419,8 +6423,9 @@ const DAG_INFO = {
  },
  "badiv": {
   "title": "Ungültiges Instrument: Therapie → Genesung",
-  "story": "Wirkt Therapie auf die Genesung (wahr: +2 je Therapiestunde)? Die Schwere der Erkrankung (nicht messbar) beeinflusst beides. Die ärztliche Zuweisung steuert, wie viel Therapie jemand bekommt — sie wirkt aber auch direkt auf die Genesung, etwa durch andere Behandlungen.",
-  "trap": "Ein Instrument darf nur <em>über X</em> auf Y wirken. Hier hat die Zuweisung einen zweiten Weg zur Genesung (Ausschlussrestriktion verletzt). Wer sie trotzdem als Instrument nutzt, rechnet den direkten Zuweisungseffekt dem Therapieeffekt zu — und die Annahme lässt sich aus den Daten nicht prüfen.",
+  "hl": ["Zuweisung", "Genesung"],
+  "story": "Wirkt Therapie auf die Genesung (wahr: +2 je Therapiestunde)? Die Schwere der Erkrankung (nicht messbar) beeinflusst beides. Die ärztliche Zuweisung steuert, wie viel Therapie jemand bekommt. Deshalb liegt es nahe, sie als Instrument zu versuchen: Sie ist relevant (sie bestimmt die Therapiemenge stark) und scheint unabhängig von der Schwere zu sein (z. B. weil sie nach freien Plätzen vergeben wird). Der Haken: Die Zuweisung wirkt auch direkt auf die Genesung, etwa durch andere Behandlungen. Dieser Pfad wird leicht übersehen — im DAG blinkt er rot.",
+  "trap": "Ein Instrument darf nur <em>über X</em> auf Y wirken. Hier hat die Zuweisung einen zweiten Weg zur Genesung (Ausschlussrestriktion verletzt). Damit ist sie kein Instrument mehr, sondern ein gewöhnlicher, messbarer Confounder: eine gemeinsame Ursache von Therapie und Genesung. Wer sie trotzdem als Instrument nutzt, rechnet den direkten Zuweisungseffekt dem Therapieeffekt zu — und die Annahme lässt sich aus den Daten nicht prüfen. Als Confounder zu kontrollieren reicht aber auch nicht, denn die nicht messbare Schwere bleibt als Confounder übrig: Der Effekt ist hier nicht identifiziert. Prüfe deshalb bei jedem Instrument-Kandidaten, ob es neben dem Weg über X noch einen zweiten Pfad zu Y gibt.",
   "rows": [
    [
     "Wahrer Effekt von Therapie auf Genesung",
@@ -6439,7 +6444,7 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Prüfe die drei Instrument-Bedingungen: Relevanz erfüllt, Unabhängigkeit von Schwere erfüllt, Ausschluss <strong>verletzt</strong> (Zuweisung → Genesung).",
+   "Prüfe die drei Instrument-Bedingungen: Relevanz erfüllt, Unabhängigkeit von Schwere erfüllt, Ausschluss <strong>verletzt</strong> (Zuweisung → Genesung, im DAG blinkend).",
    "Das Tool findet deshalb kein Instrument, erzeugt keinen IV-Code und warnt vor Nicht-Identifizierbarkeit.",
    "Brauchbar wäre ein Instrument ohne direkten Pfad zu Genesung — oder zusätzliche Annahmen mit Sensitivitätsanalyse."
   ],
@@ -6545,7 +6550,7 @@ function updateDagInfoBtn() {
 }
 
 // Kleine SVG-Zeichnung des aktuellen DAGs (Positionen wie im Canvas): X blau, Y violett, latente Knoten gestrichelt
-function dagInfoSvg() {
+function dagInfoSvg(hl) {
   if (!state.nodes.length) return '';
   const W = 100, H = 30, pad = 18, cx = n => n.x + NODE_W / 2, cy = n => n.y + NODE_H / 2;
   const minX = Math.min(...state.nodes.map(cx)) - W / 2 - pad, maxX = Math.max(...state.nodes.map(cx)) + W / 2 + pad;
@@ -6558,7 +6563,8 @@ function dagInfoSvg() {
     const t = Math.min(dx ? (W / 2 + 3) / Math.abs(dx) : Infinity, dy ? (H / 2 + 3) / Math.abs(dy) : Infinity);
     if (2 * t >= 1) return '';
     const dash = a.latent ? ' stroke-dasharray="5 4"' : '';
-    return `<line x1="${(x1 + dx * t).toFixed(1)}" y1="${(y1 + dy * t).toFixed(1)}" x2="${(x2 - dx * t).toFixed(1)}" y2="${(y2 - dy * t).toFixed(1)}" style="stroke:var(--ink3)" stroke-width="1.6"${dash} marker-end="url(#gbInfoArrow)"/>`;
+    const hot = hl && hl[0] === a.name && hl[1] === b.name;
+    return `<line${hot ? ' class="gb-pulse"' : ''} x1="${(x1 + dx * t).toFixed(1)}" y1="${(y1 + dy * t).toFixed(1)}" x2="${(x2 - dx * t).toFixed(1)}" y2="${(y2 - dy * t).toFixed(1)}" style="stroke:${hot ? 'var(--a1)' : 'var(--ink3)'}" stroke-width="${hot ? 2.8 : 1.6}"${dash} marker-end="url(#${hot ? 'gbInfoArrowHl' : 'gbInfoArrow'})"/>`;
   };
   const node = n => {
     const x = cx(n) - minX, y = cy(n) - minY, isX = n.id === state.exposure, isY = n.id === state.outcome;
@@ -6567,7 +6573,7 @@ function dagInfoSvg() {
            `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="11.5" font-family="'DM Mono',monospace" style="fill:var(--ink)"${n.latent ? ' font-style="italic"' : ''}>${escHtml(n.name)}</text>`;
   };
   return `<svg viewBox="0 0 ${(maxX - minX).toFixed(0)} ${(maxY - minY).toFixed(0)}" style="width:100%;max-height:260px;display:block;margin:.2rem 0">` +
-    `<defs><marker id="gbInfoArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink3)"/></marker></defs>` +
+    `<defs><marker id="gbInfoArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink3)"/></marker><marker id="gbInfoArrowHl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--a1)"/></marker></defs>` +
     state.edges.map(edge).join('') + state.nodes.map(node).join('') + `</svg>`;
 }
 
@@ -6584,7 +6590,7 @@ function openDagInfo() {
   html += `<div class="gb-hp-sub" style="margin-top:0;font-size:.95rem;">${inf.title}</div>`;
   html += sect("Worum geht's?", inf.story);
   if (vr) html += `<div style="border-left:3px solid var(--a5);padding:.35rem .6rem;margin:.5rem 0 0;font-size:.7rem;color:var(--ink2);">${inf.note}</div>`;
-  html += sect("Das DAG im Bild", dagInfoSvg() + `<div style="color:var(--ink3);font-size:.62rem;">blauer Rand = Exposition (X) · violetter Rand = Outcome (Y) · gestrichelt/kursiv = nicht gemessen (latent)</div>`);
+  html += sect("Das DAG im Bild", dagInfoSvg(inf.hl) + `<div style="color:var(--ink3);font-size:.62rem;">blauer Rand = Exposition (X) · violetter Rand = Outcome (Y) · gestrichelt/kursiv = nicht gemessen (latent)</div>`);
   html += sect("Die Falle", inf.trap);
   if (inf.rows && inf.rows.length) {
     const hasUnit = inf.rows.some(r => { const q = String(r[1]).match(/^[+−-]?\d+(?:[.,]\d+)?\s*(.*)$/); return q && q[1] && q[1].charAt(0) !== '('; });

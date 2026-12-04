@@ -750,6 +750,9 @@ canvas {
   font-size: .65rem; color: var(--ink2);
 }
 #intro-toggle-btn .tarr{display:inline-block;width:1em;text-align:center}
+@keyframes gbPulse{0%,100%{opacity:1;stroke-width:2.8}50%{opacity:.2;stroke-width:4.6}}
+.gb-pulse{animation:gbPulse 1.3s ease-in-out infinite}
+@media(prefers-reduced-motion:reduce){.gb-pulse{animation:none}}
 </style>
 </head>
 <body>
@@ -5848,7 +5851,7 @@ const DAG_INFO = {
  },
  "frontdoor": {
   "title": "Front door: Smoking → CellDamage",
-  "story": "An unmeasured variable (genotype) influences smoking and cell damage. But smoking acts on cell damage through a measurable mechanism (tar deposits), and genotype does not affect tar.",
+  "story": "An unmeasured variable (genotype) influences smoking and cell damage. But smoking acts on cell damage through a measurable mechanism (tar deposits), and genotype does not affect tar. Tar plays two roles here: first it is the <em>outcome</em> (does smoking affect tar?), then the <em>exposure</em> (does tar affect cell damage?). Each of the two steps is unbiased on its own; together they give the effect of smoking on cell damage.",
   "trap": "No adjustment is possible against genotype (<code>Smoking ← Genotype → CellDamage</code>) because it cannot be measured. The association between smoking and cell damage is therefore distorted.",
   "rows": [
    [
@@ -5868,9 +5871,10 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Estimate the effect of smoking on tar: <code>Tar ~ Smoking</code> → a.",
-   "Estimate the effect of tar on cell damage <em>controlling for smoking</em>: <code>CellDamage ~ Tar + Smoking</code> → b. (Smoking blocks the detour via genotype here.)",
-   "The total effect is a · b. The code provides glmmTMB and brms variants."
+   "Part 1 — tar is the outcome: estimate the effect of smoking on tar: <code>Tar ~ Smoking</code> → a. This is unbiased because genotype does not affect tar (the detour via cell damage is blocked by the collider).",
+   "Part 2 — now tar switches roles and becomes the exposure: estimate the effect of tar on cell damage <em>controlling for smoking</em>: <code>CellDamage ~ Tar + Smoking</code> → b. (Smoking blocks the detour Tar ← Smoking ← Genotype → CellDamage here.)",
+   "The total effect is a · b: two unbiased partial effects together give the effect of smoking on cell damage. The code provides glmmTMB and brms variants.",
+   "Do not confuse this with 2SLS, even though it looks similar: with instrumental variables the exposure is <em>predicted</em> from the instrument and only the predicted part is used further. Here tar is not predicted but used with its actual values, and smoking is controlled for. The assumptions differ as well: the effect must run entirely through tar (no direct arrow Smoking → CellDamage), instead of an instrument satisfying the exclusion restriction."
   ],
   "terms": [
    "frontdoor",
@@ -5881,7 +5885,7 @@ const DAG_INFO = {
    "Sidebar: “Front Door (Serial mediation): Tar”."
   ],
   "ref": "Pearl (2009), Ch. 3.3; McElreath (2020), Ch. 14.3.2; Pearl, Glymour & Jewell (2016)",
-  "recipe": "a = effect of smoking on tar, b = effect of tar on cell damage (controlling for smoking). Total effect = a · b."
+  "recipe": "a = effect of smoking on tar (tar as outcome), b = effect of tar on cell damage (tar as exposure, controlling for smoking). Total effect = a · b."
  },
  "mosquito": {
   "title": "Mosquito net → Malaria (lecture example)",
@@ -6407,8 +6411,9 @@ const DAG_INFO = {
  },
  "badiv": {
   "title": "Invalid instrument: Therapy → Recovery",
-  "story": "Does therapy affect recovery (true: +2 per therapy hour)? The severity of the illness (not measurable) influences both. The doctor’s referral steers how much therapy someone gets — but it also acts directly on recovery, e.g. through other treatments.",
-  "trap": "An instrument may act on Y only <em>through X</em>. Here the referral has a second route to recovery (exclusion restriction violated). If you use it as an instrument anyway, you credit the direct referral effect to the therapy effect — and this assumption cannot be tested from the data.",
+  "hl": ["Referral", "Recovery"],
+  "story": "Does therapy affect recovery (true: +2 per therapy hour)? The severity of the illness (not measurable) influences both. The doctor’s referral steers how much therapy someone gets. That makes it tempting to try it as an instrument: it is relevant (it strongly determines the amount of therapy) and seems independent of severity (e.g. because it is assigned by available places). The catch: the referral also acts directly on recovery, e.g. through other treatments. This path is easy to overlook — in the DAG it blinks red.",
+  "trap": "An instrument may act on Y only <em>through X</em>. Here the referral has a second route to recovery (exclusion restriction violated). That makes it no longer an instrument but an ordinary, measurable confounder: a common cause of therapy and recovery. If you use it as an instrument anyway, you credit the direct referral effect to the therapy effect — and this assumption cannot be tested from the data. Controlling for it as a confounder is not enough either, because the unmeasured severity remains as a confounder: the effect is not identified here. So for every instrument candidate, check whether there is a second path to Y besides the one through X.",
   "rows": [
    [
     "True effect of Therapy on Recovery",
@@ -6427,7 +6432,7 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Check the three instrument conditions: relevance holds, independence of severity holds, exclusion is <strong>violated</strong> (Referral → Recovery).",
+   "Check the three instrument conditions: relevance holds, independence of severity holds, exclusion is <strong>violated</strong> (Referral → Recovery, blinking in the DAG).",
    "The tool therefore finds no instrument, generates no IV code and warns about non-identifiability.",
    "A usable instrument would have no direct path to recovery — or additional assumptions with a sensitivity analysis."
   ],
@@ -6533,7 +6538,7 @@ function updateDagInfoBtn() {
 }
 
 // Kleine SVG-Zeichnung des aktuellen DAGs (Positionen wie im Canvas): X blau, Y violett, latente Knoten gestrichelt
-function dagInfoSvg() {
+function dagInfoSvg(hl) {
   if (!state.nodes.length) return '';
   const W = 100, H = 30, pad = 18, cx = n => n.x + NODE_W / 2, cy = n => n.y + NODE_H / 2;
   const minX = Math.min(...state.nodes.map(cx)) - W / 2 - pad, maxX = Math.max(...state.nodes.map(cx)) + W / 2 + pad;
@@ -6546,7 +6551,8 @@ function dagInfoSvg() {
     const t = Math.min(dx ? (W / 2 + 3) / Math.abs(dx) : Infinity, dy ? (H / 2 + 3) / Math.abs(dy) : Infinity);
     if (2 * t >= 1) return '';
     const dash = a.latent ? ' stroke-dasharray="5 4"' : '';
-    return `<line x1="${(x1 + dx * t).toFixed(1)}" y1="${(y1 + dy * t).toFixed(1)}" x2="${(x2 - dx * t).toFixed(1)}" y2="${(y2 - dy * t).toFixed(1)}" style="stroke:var(--ink3)" stroke-width="1.6"${dash} marker-end="url(#gbInfoArrow)"/>`;
+    const hot = hl && hl[0] === a.name && hl[1] === b.name;
+    return `<line${hot ? ' class="gb-pulse"' : ''} x1="${(x1 + dx * t).toFixed(1)}" y1="${(y1 + dy * t).toFixed(1)}" x2="${(x2 - dx * t).toFixed(1)}" y2="${(y2 - dy * t).toFixed(1)}" style="stroke:${hot ? 'var(--a1)' : 'var(--ink3)'}" stroke-width="${hot ? 2.8 : 1.6}"${dash} marker-end="url(#${hot ? 'gbInfoArrowHl' : 'gbInfoArrow'})"/>`;
   };
   const node = n => {
     const x = cx(n) - minX, y = cy(n) - minY, isX = n.id === state.exposure, isY = n.id === state.outcome;
@@ -6555,7 +6561,7 @@ function dagInfoSvg() {
            `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" dominant-baseline="central" font-size="11.5" font-family="'DM Mono',monospace" style="fill:var(--ink)"${n.latent ? ' font-style="italic"' : ''}>${escHtml(n.name)}</text>`;
   };
   return `<svg viewBox="0 0 ${(maxX - minX).toFixed(0)} ${(maxY - minY).toFixed(0)}" style="width:100%;max-height:260px;display:block;margin:.2rem 0">` +
-    `<defs><marker id="gbInfoArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink3)"/></marker></defs>` +
+    `<defs><marker id="gbInfoArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--ink3)"/></marker><marker id="gbInfoArrowHl" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--a1)"/></marker></defs>` +
     state.edges.map(edge).join('') + state.nodes.map(node).join('') + `</svg>`;
 }
 
@@ -6572,7 +6578,7 @@ function openDagInfo() {
   html += `<div class="gb-hp-sub" style="margin-top:0;font-size:.95rem;">${inf.title}</div>`;
   html += sect("What is this about?", inf.story);
   if (vr) html += `<div style="border-left:3px solid var(--a5);padding:.35rem .6rem;margin:.5rem 0 0;font-size:.7rem;color:var(--ink2);">${inf.note}</div>`;
-  html += sect("The DAG in a picture", dagInfoSvg() + `<div style="color:var(--ink3);font-size:.62rem;">blue border = exposure (X) · purple border = outcome (Y) · dashed/italic = not measured (latent)</div>`);
+  html += sect("The DAG in a picture", dagInfoSvg(inf.hl) + `<div style="color:var(--ink3);font-size:.62rem;">blue border = exposure (X) · purple border = outcome (Y) · dashed/italic = not measured (latent)</div>`);
   html += sect("The trap", inf.trap);
   if (inf.rows && inf.rows.length) {
     const hasUnit = inf.rows.some(r => { const q = String(r[1]).match(/^[+−-]?\d+(?:[.,]\d+)?\s*(.*)$/); return q && q[1] && q[1].charAt(0) !== '('; });
