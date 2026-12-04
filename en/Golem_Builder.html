@@ -807,8 +807,8 @@ canvas {
         <option value="collider">Collider: X→Y, X→C←Y</option>
         <option value="mediation">Mediator (Chain): X→M→Y</option>
         <option value="mediation_confounder">Mediator + Confounder: Z→X, Z→Y, X→M→Y</option>
-        <option value="serial_mediation">Serial mediation: X→M1→M2→Y</option>
-        <option value="parallel_mediation">Parallel mediation: X→M1→Y, X→M2→Y</option>
+        <option value="serial_mediation">Serial mediation: Stress → Rumination → Insomnia → Burnout</option>
+        <option value="parallel_mediation">Parallel mediation: Psychotherapy → Hope / Activation → Wellbeing</option>
         <option value="iv">Instrumental variable: Voucher → Exercise → Fitness (Motivation latent; do NOT control for Voucher)</option>
         <option value="frontdoor">Front door: Smoking → Tar → CellDamage (Genotype latent)</option>
         <option value="mosquito">Mosquito net → Malaria (lecture example, ATE = −15)</option>
@@ -827,7 +827,7 @@ canvas {
       </select>
       <button class="btn btn-example" id="btnExample">Load</button>
       <button class="btn btn-example" id="btnDagInfo" type="button" disabled title="Load an example first" style="background:var(--a6);border-color:var(--a6);">ℹ DAG info</button>
-      <button class="btn btn-example" id="btnDirect" type="button" style="display:none;background:var(--a4);border-color:var(--a4);" title="Adds or removes a direct arrow from X to Y (strength 0.3): partial instead of full mediation">Direct path X → Y: off</button>
+      <button class="btn btn-example" id="btnDirect" type="button" style="display:none;background:var(--a4);border-color:var(--a4);" title="Adds or removes a direct arrow from X to Y (strength 0.3): partial instead of full mediation">Direct path: off</button>
     </div>
   </div>
 
@@ -1230,7 +1230,7 @@ canvas {
       <div class="learn-block" style="background:var(--paper);border:1px solid var(--border);border-radius:6px;padding:.8rem 1rem;">
         <div class="learn-title" style="font-weight:600;font-size:.92rem;margin-bottom:.35rem;color:var(--ink);"><a class="glo-link" href="Glossar.html#gl-iv" target="_blank" title="An instrumental variable Z correlates with the treatment D (relevance), influences Y only through D (exclusion restriction), and is independent of unmeasured confounders (exogeneity)." style="color:inherit">Instrumental Variables (IV)</a></div>
         <p style="font-size:.82rem;color:var(--ink2);line-height:1.5;">An instrumental variable Z allows causal identification even when an unmeasured confounder U exists. Z must satisfy three conditions: <strong>(1) Relevance</strong>: Z→X (Z influences the exposure), <strong>(2) <a class="glo-link" href="Glossar.html#gl-ausschlussrestriktion" target="_blank" title="The exclusion restriction states that the instrument Z affects the outcome Y exclusively through the treatment T — no direct path Z → Y.">Exclusion</a></strong>: Z has no direct effect on Y other than through X, <strong>(3) Independence</strong>: Z shares no common causes with Y (Z is independent of U).</p>
-        <p style="font-size:.82rem;color:var(--ink2);line-height:1.5;margin-top:.4rem;">Frequentist: <a class="glo-link" href="Glossar.html#gl-zweistufig-2sls" target="_blank" title="Two-Stage Least Squares: standard estimator for instrumental variables. Stage 1: regress the treatment on the instrument and covariates; stage 2: regress the outcome on the fitted treatment values." style="color:inherit">Two-Stage Least Squares (2SLS)</a> via <code>ivreg(Y ~ X | Z)</code>. Bayesian: joint model of both equations with correlated residuals — <code>rescor = TRUE</code> estimates ρ (confounding strength of U) directly as a posterior.</p>
+        <p style="font-size:.82rem;color:var(--ink2);line-height:1.5;margin-top:.4rem;">Frequentist: <a class="glo-link" href="Glossar.html#gl-zweistufig-2sls" target="_blank" title="Two-Stage Least Squares: standard estimator for instrumental variables. Stage 1: regress the treatment on the instrument and covariates; stage 2: regress the outcome on the fitted treatment values." style="color:inherit">Two-Stage Least Squares (2SLS)</a> via <code>ivreg(Y ~ X | Z)</code>. Bayesian: joint model of both equations with correlated residuals — <code>rescor = TRUE</code> estimates ρ (confounding strength of U) directly as a posterior. Note: stage 2 uses the <strong>predicted</strong> part of the treatment, not the residual — controlling, by contrast, keeps the residual (<a class="glo-link" href="Glossar.html#gl-vorhersage-vs-residuum" target="_blank" title="If you split X into a predicted part and a residual, controlling keeps the residual and an instrumental variable keeps the predicted part." style="color:inherit">prediction vs. residual</a>).</p>
         <p class="learn-cite"><a class="glo-link" href="Referenzen.html#ref-angrist-pischke-2009" target="_blank" title="Angrist, J. D. & Pischke, J.-S. (2009). Mostly Harmless Econometrics. Princeton University Press.">Angrist &amp; Pischke (2009)</a>. <em>Mostly Harmless Econometrics.</em> Princeton UP. — <a class="glo-link" href="Referenzen.html#ref-mcelreath-2020" target="_blank" title="McElreath, R. (2020). Statistical Rethinking, 2nd ed., CRC Press.">McElreath (2020)</a>. <em>Statistical Rethinking</em>, Ch. 14.3.1.</p>
       </div>
 
@@ -1908,6 +1908,16 @@ function tmbCondIVLines(condIVs, xName, yName, glmmFamily) {
       '# WARNING: Standard errors from stage 2 are too small (2SLS problem). For correct SEs: use ivreg() or bootstrap.',
       `iv_effect_cond${sfx} <- fixef(fit_iv_cond${sfx}_s2)$cond["${xName}_hat${sfx}"]`,
       `cat("IV estimator (conditional, 2SLS) for ${xName}→${yName}: ", iv_effect_cond${sfx}, "\\n")`,
+      ...(glmmFamily !== 'gaussian()' ? [
+        '',
+        '# ⚠ Y is not normally distributed: plugging X-hat into a GLM with a nonlinear link ("plug-in", 2SPS)',
+        '#   is in general NOT consistent (with a logit link the coefficient is typically attenuated).',
+        '#   Better: two-stage residual inclusion (2SRI) — X stays in the model, and the first-stage residual',
+        '#   enters as an additional regressor (W still in both stages). Bootstrap the standard errors.',
+        `dat$${xName}_res${sfx} <- resid(fit_iv_cond${sfx}_s1)`,
+        `fit_iv_cond${sfx}_sri <- glmmTMB(${yName} ~ ${xName} + ${wStr} + ${xName}_res${sfx}, data = dat, family = ${glmmFamily})`,
+        `cat("IV estimator (conditional, 2SRI) for ${xName}→${yName}: ", fixef(fit_iv_cond${sfx}_sri)$cond["${expCoef(xName)}"], "\\n")`,
+      ] : []),
       '',
       '# For comparison: naive estimator (adjusted for W only — still biased by U)',
       `fit_naive_cond${sfx} <- glmmTMB(${yName} ~ ${xName} + ${wStr}, data = dat, family = ${glmmFamily})`,
@@ -4459,6 +4469,17 @@ function generateTMBCode() {
       '# For correct SEs: use ivreg() or bootstrap.',
       `iv_effect <- fixef(fit_iv2)$cond["${xName}_hat"]`,
       `cat("IV estimator (2SLS) for ${xName}→${yName}: ", iv_effect, "\\n")`,
+      ...(glmmFamily !== 'gaussian()' ? [
+        '',
+        '# ⚠ Y is not normally distributed: plugging X-hat into a GLM with a nonlinear link ("plug-in", 2SPS)',
+        '#   is in general NOT consistent. With a logit link the coefficient is typically attenuated clearly',
+        '#   (simulation: true 0.8 → plug-in ≈ 0.5). Better: two-stage residual inclusion (2SRI) — X stays in the model,',
+        '#   and the first-stage residual enters as an additional regressor. (Do not confuse with "continue with the residuals":',
+        '#   nothing is replaced here, the residual merely absorbs the endogeneity.) Bootstrap the standard errors.',
+        `dat$${xName}_res <- resid(fit_iv1)`,
+        `fit_iv2_sri <- glmmTMB(${yName} ~ ${xName} + ${xName}_res, data = dat, family = ${glmmFamily})`,
+        `cat("IV estimator (2SRI) for ${xName}→${yName}: ", fixef(fit_iv2_sri)$cond["${expCoef(xName)}"], "\\n")`,
+      ] : []),
       '',
       '# For comparison: naive estimator (biased due to U)',
       `fit_naive_freq <- glmmTMB(${yName} ~ ${xName}, data = dat, family = ${glmmFamily})`,
@@ -5245,23 +5266,23 @@ function loadExample() {
   } else if (scenario === 'serial_mediation') {
     // X → M1 → M2 → Y  (chain of two mediators, joint model gives the indirect effect via mvbf)
     const xId = uuid(), m1Id = uuid(), m2Id = uuid(), yId = uuid();
-    state.nodes.push({ id: xId,  name: 'X',  x: cx - 220, y: cy, latent: false });
-    state.nodes.push({ id: m1Id, name: 'M1', x: cx - 73,  y: cy, latent: false });
-    state.nodes.push({ id: m2Id, name: 'M2', x: cx + 74,  y: cy, latent: false });
-    state.nodes.push({ id: yId,  name: 'Y',  x: cx + 221, y: cy, latent: false });
+    state.nodes.push({ id: xId,  name: 'Stress',  x: cx - 220, y: cy, latent: false });
+    state.nodes.push({ id: m1Id, name: 'Rumination', x: cx - 73,  y: cy, latent: false });
+    state.nodes.push({ id: m2Id, name: 'Insomnia', x: cx + 74,  y: cy, latent: false });
+    state.nodes.push({ id: yId,  name: 'Burnout',  x: cx + 221, y: cy, latent: false });
     state.edges.push({ id: edgeUuid(), from: xId, to: m1Id });
     state.edges.push({ id: edgeUuid(), from: m1Id, to: m2Id });
     state.edges.push({ id: edgeUuid(), from: m2Id, to: yId });
     state.exposure = xId; state.outcome = yId;
-    showToast('Serial mediation: joint model estimates the indirect effect X→M1→M2→Y', 'ok');
+    showToast('Serial mediation: joint model estimates the indirect effect Stress → Rumination → Insomnia → Burnout', 'ok');
 
   } else if (scenario === 'parallel_mediation') {
     // X → M1 → Y, X → M2 → Y  (two independent mediators, effects add up)
     const xId = uuid(), m1Id = uuid(), m2Id = uuid(), yId = uuid();
-    state.nodes.push({ id: xId,  name: 'X',  x: cx - 200, y: cy, latent: false });
-    state.nodes.push({ id: m1Id, name: 'M1', x: cx,       y: cy - 90, latent: false });
-    state.nodes.push({ id: m2Id, name: 'M2', x: cx,       y: cy + 90, latent: false });
-    state.nodes.push({ id: yId,  name: 'Y',  x: cx + 200, y: cy, latent: false });
+    state.nodes.push({ id: xId,  name: 'Psychotherapy',  x: cx - 200, y: cy, latent: false });
+    state.nodes.push({ id: m1Id, name: 'Hope', x: cx,       y: cy - 90, latent: false });
+    state.nodes.push({ id: m2Id, name: 'Activation', x: cx,       y: cy + 90, latent: false });
+    state.nodes.push({ id: yId,  name: 'Wellbeing',  x: cx + 200, y: cy, latent: false });
     state.edges.push({ id: edgeUuid(), from: xId, to: m1Id });
     state.edges.push({ id: edgeUuid(), from: m1Id, to: yId });
     state.edges.push({ id: edgeUuid(), from: xId, to: m2Id });
@@ -5696,34 +5717,34 @@ const DAG_INFO = {
   "ref": "McElreath (2020), Ch. 6.2 and 6.4"
  },
  "serial_mediation": {
-  "title": "Serial mediation",
-  "story": "X first affects M1, M1 affects M2, and only M2 affects Y — a chain with two intermediate stations.",
-  "trap": "The effect of X on Y is the product of three individual effects. If you control for M1 or M2, you cut the chain and nothing of the effect remains.",
+  "title": "Serial mediation: Stress → Rumination → Insomnia → Burnout",
+  "story": "Stress triggers rumination, rumination robs sleep (insomnia), and only the lack of sleep leads to burnout — a chain with two intermediate stations.",
+  "trap": "The effect of stress on burnout is the product of three individual effects. If you control for rumination or insomnia, you cut the chain and nothing of the effect remains.",
   "rows": [
    [
-    "Total effect of X on Y (0.5 · 0.5 · 0.5)",
+    "Total effect of Stress on Burnout (0.5 · 0.5 · 0.5)",
     "0.125",
     "truth"
    ],
    [
-    "Y ~ X (total)",
+    "Burnout ~ Stress (total)",
     "0.13",
     "ok"
    ],
    [
-    "Y ~ X + M1",
+    "Burnout ~ Stress + Rumination",
     "0.00",
     "bad"
    ],
    [
-    "Y ~ X + M1 + M2",
+    "Burnout ~ Stress + Rumination + Insomnia",
     "0.00",
     "bad"
    ]
   ],
   "steps": [
-   "Total effect: <code>Y ~ X</code>, do not include mediators.",
-   "The indirect effect is β(X→M1) · β(M1→M2) · β(M2→Y).",
+   "Total effect: <code>Burnout ~ Stress</code>, do not include rumination or insomnia.",
+   "The indirect effect is β(Stress→Rumination) · β(Rumination→Insomnia) · β(Insomnia→Burnout).",
    "The brms code fits all equations in one model so the product is available as a posterior; the power analysis tests it via <a class='glo-link' href='Glossar.html#gl-joint-signifikanz' target='_blank' title='Joint-significance test (mediation): the indirect effect a×b counts as demonstrated if every path is individually significant (H₀: a = 0 or b = 0).' style='color:inherit'>joint significance</a>."
   ],
   "terms": [
@@ -5731,38 +5752,38 @@ const DAG_INFO = {
    "overcontrol"
   ],
   "tryit": [
-   "In check mode click M1 or M2: both are mediators on the causal path."
+   "In check mode click Rumination or Insomnia: both are mediators on the causal path."
   ],
   "ref": "Hayes (2022), Introduction to Mediation, Moderation, and Conditional Process Analysis, 3rd ed."
  },
  "parallel_mediation": {
-  "title": "Parallel mediation",
-  "story": "X affects Y along two separate routes: once via M1 and once via M2.",
-  "trap": "Both routes contribute to the total effect. If you control for only one mediator, half of the effect is missing; if you control for both, nothing remains.",
+  "title": "Parallel mediation: Psychotherapy → Hope / Activation → Wellbeing",
+  "story": "Psychotherapy raises wellbeing along two separate routes: once via more hope and once via stronger activation (behavioral activation).",
+  "trap": "Both routes contribute to the total effect. If you control for only one mediator, the share running through the other route is missing (how large it is depends on that route’s strength); if you control for both, nothing remains.",
   "rows": [
    [
-    "Total effect of X on Y (2 · 0.25)",
+    "Total effect of Psychotherapy on Wellbeing (2 · 0.25)",
     "0.50",
     "truth"
    ],
    [
-    "Y ~ X (total)",
+    "Wellbeing ~ Psychotherapy (total)",
     "0.50",
     "ok"
    ],
    [
-    "Y ~ X + M1",
+    "Wellbeing ~ Psychotherapy + Hope",
     "0.25",
     "bad"
    ],
    [
-    "Y ~ X + M1 + M2",
+    "Wellbeing ~ Psychotherapy + Hope + Activation",
     "0.00",
     "bad"
    ]
   ],
   "steps": [
-   "Total effect: <code>Y ~ X</code>.",
+   "Total effect: <code>Wellbeing ~ Psychotherapy</code>.",
    "Total effect = sum of the two indirect effects (plus the direct effect if present).",
    "The brms code fits both mediator equations and the outcome equation jointly."
   ],
@@ -5778,7 +5799,7 @@ const DAG_INFO = {
  "iv": {
   "title": "Instrumental variable: Voucher → Exercise → Fitness",
   "story": "Does exercise make you fitter (true: +2 points per hour)? Motivation (not measurable) influences exercise and fitness. A randomly distributed gym voucher influences only how much exercise someone does. The obvious thought: “I control for everything measurable, including the voucher.”",
-  "trap": "<strong>First trap:</strong> Because motivation is not measured, you cannot block the route <code>Exercise ← Motivation → Fitness</code>. No adjustment set helps, and the naive estimator stays biased.<br><br><strong>Second trap:</strong> The voucher explains a large part of the differences in exercise that have nothing to do with motivation. If you control for it, the variation in exercise that remains comes mostly from motivation. The confounder’s influence grows relative to the true effect: the bias gets <em>larger</em> instead of smaller (bias amplification, in linear models).",
+  "trap": "<strong>First trap:</strong> Because motivation is not measured, you cannot block the route <code>Exercise ← Motivation → Fitness</code>. No adjustment set helps, and the naive estimator stays biased.<br><br><strong>Second trap:</strong> The voucher explains a large part of the differences in exercise that have nothing to do with motivation. If you simply include the voucher as a predictor (covariate) together with exercise (<code>Fitness ~ Exercise + Voucher</code>), you control for exactly this part: the voucher is partialled out of exercise. The association between exercise and fitness then rests only on the <em>residuals</em> of exercise — and these contain the share of the latent confounder motivation. The bias is even amplified (<a class='glo-link' href='Glossar.html#gl-bias-verstaerkung' target='_blank' title='Bias amplification: controlling for a variable that affects only the treatment (e.g. an instrument) increases the bias from unmeasured confounders.' style='color:inherit'>bias amplification</a>)! You want the opposite: <em>predict</em> exercise from the voucher and then use the <em>predicted</em> exercise values as the predictor for fitness. Motivation then no longer plays a role.",
   "rows": [
    [
     "True effect of exercise on fitness",
@@ -5804,15 +5825,18 @@ const DAG_INFO = {
   "steps": [
    "Check whether the voucher is an instrument: (1) it influences exercise, (2) it acts on fitness only through exercise, (3) it has nothing to do with motivation (here: randomly distributed).",
    "Do <strong>not</strong> use the voucher as a control variable.",
-   "Estimate in two stages instead: <code>ivreg(Fitness ~ Exercise | Voucher)</code> (<a class='glo-link' href='Glossar.html#gl-zweistufig-2sls' target='_blank' title='Two-Stage Least Squares: standard estimator for instrumental variables. Stage 1: regress the treatment on the instrument and covariates; stage 2: regress the outcome on the fitted treatment values.' style='color:inherit'>2SLS</a>).",
-   "Bayesian version: <code>mvbf(..., rescor = TRUE)</code> with correlated residuals. With heterogeneous effects, IV estimates the effect for “compliers” (<a class='glo-link' href='Glossar.html#gl-late' target='_blank' title='The LATE is an average causal effect for a subgroup — for instrumental variables the compliers, for an RDD the units near the cutoff.' style='color:inherit'>LATE</a>).",
+   "Estimate in two stages instead (<a class='glo-link' href='Glossar.html#gl-zweistufig-2sls' target='_blank' title='Two-Stage Least Squares: standard estimator for instrumental variables. Stage 1: regress the treatment on the instrument and covariates; stage 2: regress the outcome on the fitted treatment values.' style='color:inherit'>2SLS</a>): <strong>① First stage:</strong> How much exercise does someone do purely because of the voucher? Estimate <code>Exercise ~ Voucher</code> — the <strong>predicted exercise values</strong> are the share of the variation in exercise that is due to the randomly distributed voucher. <strong>② Second stage:</strong> Estimate <code>Fitness ~ predicted exercise</code>. This share depends only on the voucher, not on motivation; under the instrument assumptions it therefore identifies the causal effect. Important: stage 2 uses the <em>predicted part</em>, not the residual — controlling (e.g. partial correlation) does the opposite and keeps the residual.",
+   "In R, <code>ivreg(Fitness ~ Exercise | Voucher)</code> does both stages in one step — with correct standard errors (the standard errors of a second stage computed by hand are too small).",
+   "What is estimated here? We use only the changes in exercise behavior that the voucher triggers. Therefore, under the corresponding assumptions (among others: the voucher does not keep anyone from exercising), we estimate the <a class='glo-link' href='Glossar.html#gl-late' target='_blank' title='The LATE is an average causal effect for a subgroup — for instrumental variables the compliers, for an RDD the units near the cutoff.' style='color:inherit'>LATE</a> (Local Average Treatment Effect): the average causal effect for those whose exercise behavior changes because of the voucher (“compliers”). People who always or never exercise anyway do not enter the estimate.",
+   "Bayesian version: <code>mvbf(..., rescor = TRUE)</code> with correlated residuals.",
    "The tool recognises the instrument and generates the IV code (glmmTMB, brms, power). In the “may control” list the voucher carries a warning."
   ],
   "terms": [
    "latent",
    "instrument",
    "amplification",
-   "backdoor"
+   "backdoor",
+   "predresid"
   ],
   "tryit": [
    "Check mode: click Voucher — the path via Motivation stays open, the set is not valid.",
@@ -5820,7 +5844,7 @@ const DAG_INFO = {
   ],
   "ref": "Angrist & Pischke (2009), Ch. 4; McElreath (2020), Ch. 14.3.1 (Instrumental variables); on bias amplification: Pearl (2010), UAI proceedings; Bhattacharya & Vogt (2007); Cinelli, Forney & Pearl (2024), Model 10",
   "takeaway": "If an important cause is missing, controlling does not help. An instrument reveals the effect when you use it as an instrument, not as a control variable.",
-  "recipe": "Check the three conditions for the voucher, do not control for it, estimate in two stages: <code>ivreg(Fitness ~ Exercise | Voucher)</code>."
+  "recipe": "Check the conditions for the voucher, do not control for it, estimate in two stages: first predict exercise from the voucher, then regress fitness on the predicted exercise (<code>ivreg(Fitness ~ Exercise | Voucher)</code>)."
  },
  "frontdoor": {
   "title": "Front door: Smoking → CellDamage",
@@ -6074,7 +6098,7 @@ const DAG_INFO = {
  "cond_iv": {
   "title": "Conditional instrument: Education → Income",
   "story": "Does more education raise income? Ability (not measurable) influences both. Distance to the nearest college serves as instrument: people living close are more likely to study. But region influences both distance and income.",
-  "trap": "Distance is an instrument, but only <strong>under one condition</strong>. Region affects both distance and income (Region → Distance, Region → Income). As a result, distance and income are associated even <em>without</em> the detour through education (<code>Distance ← Region → Income</code>), yet an instrument may affect income only through education. If you control for region (“conditional on region”), this side path is closed and distance is a valid instrument. In practice: region belongs in <strong>both stages</strong> of the estimation, the first (Education ~ Distance + Region) and the second (Income ~ Education + Region).",
+  "trap": "Distance is an instrument, but only <strong>under one condition</strong>. Region affects both distance and income (Region → Distance, Region → Income). As a result, distance and income are associated even <em>without</em> the detour through education (<code>Distance ← Region → Income</code>), yet an instrument may affect income only through education. If you control for region (“conditional on region”), this side path is closed and distance is a valid instrument. In practice: region belongs in <strong>both stages</strong> of the estimation, the first (Education ~ Distance + Region; this yields the predicted education values) and the second (Income ~ predicted education + Region).",
   "rows": [
    [
     "True effect (thousand € per year of education)",
@@ -6099,13 +6123,14 @@ const DAG_INFO = {
   ],
   "steps": [
    "Note “Distance | Region” in the sidebar: Z | W means “Z is an instrument if you control for W”.",
-   "Estimate: <code>ivreg(Income ~ Education + Region | Distance + Region)</code>.",
+   "Estimate: <code>ivreg(Income ~ Education + Region | Distance + Region)</code>. This does both stages: ① <code>Education ~ Distance + Region</code> yields the predicted education, ② <code>Income ~ predicted education + Region</code> yields the effect.",
    "The code (glmmTMB, brms, power) generates this automatically because backdoor adjustment is impossible and no simple instrument exists."
   ],
   "terms": [
    "condinstrument",
    "instrument",
-   "latent"
+   "latent",
+   "predresid"
   ],
   "tryit": [
    "The sidebar shows “Conditional instrument: Distance | Region”."
@@ -6489,6 +6514,10 @@ const DAG_TERMS = {
  "tablefallacy": [
   "Table 2 fallacy",
   "Reading all coefficients of a regression model as effects. Only the coefficient of the exposure is meant for its effect; those of the covariates are usually just direct parts."
+ ],
+ "predresid": [
+  "<a class='glo-link' href='Glossar.html#gl-vorhersage-vs-residuum' target='_blank' title='If you split X into a predicted part and a residual, controlling keeps the residual and an instrumental variable keeps the predicted part.' style='color:inherit'>Prediction vs. residual</a>",
+  "If you split X into a predicted part and a residual, <em>controlling</em> keeps the residual, whereas an <em>instrument</em> keeps the predicted part."
  ]
 };
 
@@ -6658,29 +6687,29 @@ const DAG_VARIANT = {
  },
  "serial_mediation": {
   "off": {
-   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+   "note": "Note: there is deliberately <b>no direct arrow</b> from Stress to Burnout here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path Stress → Burnout” you can add a direct arrow (strength 0.3)."
   },
   "on": {
-   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + indirect effect 0.125 = 0.425.",
-   "trap": "The indirect effect is the product of three individual effects (0.125), plus the direct arrow (0.30). If you control for M1 or M2 you cut the chain and only the direct part remains.",
+   "note": "Now there is an additional direct arrow Stress → Burnout (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + indirect effect 0.125 = 0.425.",
+   "trap": "The indirect effect is the product of three individual effects (0.125), plus the direct arrow (0.30). If you control for Rumination or Insomnia you cut the chain and only the direct part remains.",
    "rows": [
     [
-     "Total effect of X on Y (0.30 + 0.125)",
+     "Total effect of Stress on Burnout (0.30 + 0.125)",
      "0.425",
      "truth"
     ],
     [
-     "Y ~ X (total)",
+     "Burnout ~ Stress (total)",
      "0.43",
      "ok"
     ],
     [
-     "Y ~ X + M1",
+     "Burnout ~ Stress + Rumination",
      "0.30 (direct part only)",
      "bad"
     ],
     [
-     "Y ~ X + M1 + M2",
+     "Burnout ~ Stress + Rumination + Insomnia",
      "0.30 (direct part only)",
      "bad"
     ]
@@ -6689,29 +6718,29 @@ const DAG_VARIANT = {
  },
  "parallel_mediation": {
   "off": {
-   "note": "Note: there is deliberately <b>no direct arrow</b> from X to Y here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path X → Y” you can add a direct arrow (strength 0.3)."
+   "note": "Note: there is deliberately <b>no direct arrow</b> from Psychotherapy to Wellbeing here (full mediation). The direct effect is therefore <em>assumed</em> to be 0 and is not measured. With the switch “Direct path Psychotherapy → Wellbeing” you can add a direct arrow (strength 0.3)."
   },
   "on": {
-   "note": "Now there is an additional direct arrow X → Y (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + two indirect effects of 0.25 each = 0.80.",
-   "trap": "All three routes (direct, via M1, via M2) contribute to the total effect. If you control for only one mediator its share is missing; if you control for both, only the direct arrow remains.",
+   "note": "Now there is an additional direct arrow Psychotherapy → Wellbeing (strength 0.3): <b>partial mediation</b>. Total effect = direct effect 0.30 + two indirect effects of 0.25 each = 0.80.",
+   "trap": "All three routes (direct, via Hope, via Activation) contribute to the total effect. If you control for only one mediator its share is missing; if you control for both, only the direct arrow remains.",
    "rows": [
     [
-     "Total effect of X on Y (0.30 + 2 · 0.25)",
+     "Total effect of Psychotherapy on Wellbeing (0.30 + 2 · 0.25)",
      "0.80",
      "truth"
     ],
     [
-     "Y ~ X (total)",
+     "Wellbeing ~ Psychotherapy (total)",
      "0.80",
      "ok"
     ],
     [
-     "Y ~ X + M1",
+     "Wellbeing ~ Psychotherapy + Hope",
      "0.55",
      "bad"
     ],
     [
-     "Y ~ X + M1 + M2",
+     "Wellbeing ~ Psychotherapy + Hope + Activation",
      "0.30 (direct part only)",
      "bad"
     ]
@@ -6719,6 +6748,13 @@ const DAG_VARIANT = {
   }
  }
 };
+// Knoten auf gerichteten Pfaden X → … → Y (ohne X und Y) — die Mediatoren, unabhängig von ihren Namen
+function mediatorIds() {
+  const X = state.exposure, Y = state.outcome;
+  const down = s0 => { const seen = new Set([s0]), st = [s0]; while (st.length) { const v = st.pop(); state.edges.forEach(e => { if (e.from === v && !seen.has(e.to)) { seen.add(e.to); st.push(e.to); } }); } return seen; };
+  const fromX = down(X);
+  return new Set(state.nodes.filter(n => n.id !== X && n.id !== Y && fromX.has(n.id) && down(n.id).has(Y)).map(n => n.id));
+}
 function hasDirectPath() {
   const X = state.exposure, Y = state.outcome;
   return !!(X && Y && state.edges.some(e => e.from === X && e.to === Y));
@@ -6727,7 +6763,11 @@ function updateDirectBtn() {
   const b = document.getElementById('btnDirect'); if (!b) return;
   const show = !!(currentExample && DIRECT_SWITCH.has(currentExample));
   b.style.display = show ? '' : 'none';
-  if (show) b.textContent = hasDirectPath() ? "Direct path X → Y: on" : "Direct path X → Y: off";
+  if (show) {
+    const xn = getNodeName(state.exposure), yn = getNodeName(state.outcome);
+    b.textContent = (hasDirectPath() ? "Direct path %s → %s: on" : "Direct path %s → %s: off").replace(/%s/, xn).replace(/%s/, yn);
+    b.title = `Adds or removes a direct arrow from ${xn} to ${yn} (strength 0.3): partial instead of full mediation`;
+  }
 }
 function setDirectPath(on) {
   if (!currentExample || !DIRECT_SWITCH.has(currentExample)) return;
@@ -6736,7 +6776,7 @@ function setDirectPath(on) {
   if (on) state.edges.push({ id: edgeUuid(), from: X, to: Y });
   else state.edges = state.edges.filter(e => !(e.from === X && e.to === Y));
   // Mediatoren der Kettenbeispiele nach unten versetzen, damit der Pfeil X → Y nicht über sie hinweg läuft
-  if (currentExample !== 'parallel_mediation') state.nodes.forEach(n => { if (/^M[12]?$/.test(n.name)) n.y += on ? 70 : -70; });
+  if (currentExample !== 'parallel_mediation') { const med = mediatorIds(); state.nodes.forEach(n => { if (med.has(n.id)) n.y += on ? 70 : -70; }); }
   state.selectedEdge = null;
   renderSidebar(); runAnalysis(); drawCanvas(); updatePartB();
   if (on) {
@@ -7752,7 +7792,7 @@ const GB_HELP_HTML = `
   The Golem Builder identifies <em>what</em> needs to be controlled for, but doesn't compute concrete effect estimates (ATE, ATT, dose-response curve). Clicking <strong style="color:var(--a5)">→ G-Comp Builder</strong> (top right) automatically passes along: exposure, outcome, adjustment set, detected mediators/colliders, DAG structure (for the mini-diagram), suggested model formula, <strong>and</strong> the effect type chosen above (total/direct) — via <code>localStorage</code>, no manual copying needed. The G-Comp Builder then generates the R code to estimate the actual causal effects.
 
   <div class="gb-hp-sect">Instrumental Variable (IV)</div>
-  An IV <em>Z</em> satisfies three conditions: (1) Z → X (relevance), (2) no direct path Z → Y (<a class="glo-link" href="Glossar.html#gl-ausschlussrestriktion" target="_blank" title="The exclusion restriction states that the instrument Z affects the outcome Y exclusively through the treatment T — no direct path Z → Y.">exclusion</a>), (3) Z ⊥ U (exogeneity — no common confounder with Y). The tool detects IVs automatically and shows them in the analysis panel. <strong>Where in the tool:</strong> Causal Analysis panel → row "Instrument found". Load example: dropdown → "Instrumental Variable".
+  An IV <em>Z</em> satisfies three conditions: (1) Z → X (relevance), (2) no direct path Z → Y (<a class="glo-link" href="Glossar.html#gl-ausschlussrestriktion" target="_blank" title="The exclusion restriction states that the instrument Z affects the outcome Y exclusively through the treatment T — no direct path Z → Y.">exclusion</a>), (3) Z ⊥ U (exogeneity — no common confounder with Y). The tool detects IVs automatically and shows them in the analysis panel. <strong>Where in the tool:</strong> Causal Analysis panel → row "Instrument found". Load example: dropdown → "Instrumental Variable". Technically, only the part of the treatment <em>predicted</em> by Z is kept (not the residual that is left when you control for a variable; see <a class="glo-link" href="Glossar.html#gl-vorhersage-vs-residuum" target="_blank" title="If you split X into a predicted part and a residual, controlling keeps the residual and an instrumental variable keeps the predicted part." style="color:inherit">prediction vs. residual</a>).
 
   <div class="gb-hp-sect">Front Door Criterion</div>
   When U is latent and no IV is available: if X → M → Y (mediator M), no direct X → Y, and U does not affect M, the causal effect can be identified via the mediator — without measuring U (<a class="glo-link" href="Referenzen.html#ref-pearl-1995" target="_blank" title="Pearl, J. (1995). Causal diagrams for empirical research. Biometrika, 82(4).">Pearl 1995</a>). <strong>Where in the tool:</strong> Causal Analysis panel → row "Front Door Mediator found". Load example: dropdown → "Front Door".
