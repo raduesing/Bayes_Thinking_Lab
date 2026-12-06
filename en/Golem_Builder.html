@@ -1931,6 +1931,7 @@ function tmbCondIVLines(condIVs, xName, yName, glmmFamily) {
       'library(AER)',
       `fit_iv_cond${sfx} <- ivreg(${yName} ~ ${xName} + ${wStr} | ${zName} + ${wStr}, data = dat)`,
       `summary(fit_iv_cond${sfx}, diagnostics = TRUE)`,
+      ...ivApproxNoteLines(xName, yName, false),
       '',
       '# Option B: manual 2SLS with glmmTMB (for GLM families)',
       'library(glmmTMB)',
@@ -2009,6 +2010,7 @@ function brmsCondIVLines(condIVs, xName, yName) {
       '');
     if (i === 0) {
       if (expCoef(xName) !== xName) lines.push(`dat$${xName}Num <- as.numeric(as.character(dat$${xName}))  # 0/1 numeric: brms gaussian does not allow a factor response`);
+      lines.push(...ivApproxNoteLines(xName, yName, true));
       lines.push('library(brms)');
     }
     lines.push(
@@ -4253,6 +4255,7 @@ function generateMediationCode() {
     lines.push('# coefficients through the mediators (total_effect below) — unbiased despite U. NOT interpretable');
     lines.push('# (confounded) are the direct coefficient b_Y_X and the "naive estimate" at the end.');
     lines.push('');
+    if (nodeBrmsFamilyArg(Y)) lines.push(...fdNonlinearWarnLines());
   } else lines.push(...(backdoorUnidentifiableWarning() || []));
   lines.push(...latentMediatorWarningLines());
   lines.push('# MEDIATION ANALYSIS — Bayesian joint model (Pearl 2009 / McElreath SR 2020)');
@@ -4351,6 +4354,121 @@ function generateMediationCode() {
   return lines.join('\n');
 }
 
+// ============================================================
+// Hinweise/Absicherungen im erzeugten R-Code (Skala, Interaktion, IV-Näherung, Front Door bei nichtlinearem Outcome)
+// ============================================================
+function outcomeIsNonNormal() { return !!getOutcomeDist && getOutcomeDist() !== 'Normal'; }
+
+// Nicht normalverteiltes Outcome im adjustierten Standardmodell: Koeffizient liegt auf der Link-Skala
+function scaleNoteLines() {
+  const d = getOutcomeDist();
+  if (d === 'Normal') return [];
+  const link = d === 'Bernoulli' ? 'logit: log odds ratio' : 'log: log ratio';
+  return [
+    '',
+    `# Note on scale: ${d}: the coefficient of X is on the link scale (${link}), conditional on the adjustment set.`,
+    ...(d === 'Bernoulli' ? ['# Odds ratios are non-collapsible: conditional ≠ marginal effect, even without confounding.'] : []),
+    '# Effects on the outcome scale (risk/mean difference): marginaleffects::avg_comparisons() or G-Comp Builder.',
+  ];
+}
+
+// Wechselwirkung der Exposition mit einem Moderator: X-Koeffizient = Effekt bei Moderator = 0, nicht der Durchschnittseffekt
+function interactionNoteLines(fitVar) {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return [];
+  const xName = getNodeName(X);
+  const involved = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).some(e => {
+    const mod = getEdgeModerator(e.id);
+    return mod && (e.from === X || mod === xName);
+  });
+  if (!involved) return [];
+  return [
+    '',
+    '# ⚠ Interaction with the exposure: X interacts with a moderator in the model. Then the coefficient of X is the effect',
+    '# at moderator = 0 (or in the reference group) — NOT the average effect. It equals the average effect only if the moderator',
+    '# is centered (mean 0). Average effect in the sample',
+    '# (g-computation via marginal effects; Arel-Bundock, package marginaleffects):',
+    'library(marginaleffects)',
+    `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
+  ];
+}
+
+// IV-Code: ivreg()/rescor-Modell sind linear bzw. bivariat normal
+function ivApproxNoteLines(xName, yName, bayes) {
+  const xBin = expCoef(xName) !== xName, yNon = getOutcomeDist() !== 'Normal';
+  if (!xBin && !yNon) return [];
+  return bayes ? [
+    '# Note: the rescor model is bivariate normal. A binary or non-normal X or Y is treated here as a numeric variable',
+    '# (approximation: linear probability model); the coefficient is then an effect on the scale of the mean,',
+    '# readable as the LATE of the compliers for a binary X (Imbens & Angrist 1994; Angrist 2001).',
+    '',
+  ] : [
+    '# Note: ivreg() fits linear 2SLS. With a binary X and/or a non-normal Y the coefficient is an effect on the scale of the mean',
+    '# (for a binary Y: probability difference, linear probability model); readable as the LATE of the compliers for a binary X',
+    '# (Imbens & Angrist 1994; Angrist 2001).',
+  ];
+}
+
+// Brms-Front-Door bei nicht normalverteiltem Outcome: Warnung (das Pfadprodukt ist dann kein Front-Door-Effekt)
+function fdNonlinearWarnLines() {
+  const yName = getNodeName(state.outcome), d = getOutcomeDist();
+  return [
+    `# ⚠ ${yName} is not normally distributed (${d}): The product of the path coefficients is on a mixed link scale and is`,
+    '#   NOT the front-door effect (as a product the formula holds only for linear/gaussian equations). The front-door effect on the',
+    '#   outcome scale follows from the g-formula (Pearl 1995): E[Y | do(x)] = Sum_m P(m|x) * Sum_x* E[Y | m, x*] * P(x*). Ready-made code is in',
+    '#   the glmmTMB code (for a single mediator).',
+    '',
+  ];
+}
+
+// Frequentistischer Front-Door-Code (glmmTMB): bei nicht normalverteiltem Outcome das ungültige Pfadprodukt ersetzen
+function fdPostprocessTMB(fdLines, mediatorIds, topology, xName, yName) {
+  const d = getOutcomeDist();
+  if (d === 'Normal') return;
+  const i = fdLines.findIndex(l => /^fd_effect_freq <- /.test(l));
+  if (i < 0) return;
+  fdLines.splice(Math.max(0, i - 1), 3);   // Kommentarzeile, Zuweisung und cat() des Pfadprodukts entfernen
+  const mId = mediatorIds.length === 1 && topology === 'serial' ? mediatorIds[0] : null;
+  const mDist = mId ? getNonRootDist(mId) : null;
+  const xBin = expCoef(xName) !== xName;
+  fdLines.push('');
+  if (mId && (mDist === 'Normal' || mDist === 'Bernoulli')) {
+    const mName = getNodeName(mId);
+    fdLines.push(
+      '# ---- Front-door effect on the outcome scale (g-formula) ----',
+      `# ⚠ ${yName} is not normally distributed (${d}): The product of the path coefficients would be a value on a mixed link scale here, not a front-door effect. Instead the g-formula`,
+      '#   E[Y | do(x)] = Sum_m P(m | x) * Sum_x* E[Y | m, x*] * P(x*)   (Pearl 1995; Pearl, Glymour & Jewell 2016, Ch. 3.4)',
+      '# using the fitted models fit_fd1 (mediator ~ X) and fit_fd2 (outcome ~ mediator + X); valid under the front-door criterion and correctly specified models.',
+      '# Uncertainty (confidence interval): bootstrap over rows (not included). Result: difference of the expected values of Y (outcome scale).',
+      'set.seed(1)',
+      '# subsample for averaging over x* (run time); P(x*) = observed distribution of X',
+      `fd_sub <- dat[sample(nrow(dat), min(nrow(dat), 2000)), ]`,
+      `fd_pred_y <- function(m_value) { d <- fd_sub; d[["${mName}"]] <- m_value; mean(predict(fit_fd2, newdata = d, type = "response")) }`);
+    if (mDist === 'Normal') {
+      fdLines.push(
+        '# fixed quantiles instead of random numbers: both do(x) values use the same mediator values',
+        'fd_z <- qnorm((seq_len(400) - 0.5) / 400)',
+        'fd_do <- function(x) { mu <- sum(fixef(fit_fd1)$cond * c(1, x)); mean(sapply(mu + sigma(fit_fd1) * fd_z, fd_pred_y)) }');
+    } else {
+      fdLines.push(
+        `fit_fd1b <- glmmTMB(${mName} ~ ${xName}, data = dat, family = binomial(link="logit"))   # binary mediator: logit model instead of Gaussian`,
+        'fd_do <- function(x) { p <- plogis(sum(fixef(fit_fd1b)$cond * c(1, x))); p * fd_pred_y(1) + (1 - p) * fd_pred_y(0) }');
+    }
+    fdLines.push(
+      xBin ? 'fd_x0 <- 0; fd_x1 <- 1' : `fd_x0 <- mean(dat$${xName}); fd_x1 <- fd_x0 + 1   # +1 unit of X, starting from the mean`,
+      'fd_effect_gf <- fd_do(fd_x1) - fd_do(fd_x0)',
+      'fd_effect_freq <- fd_effect_gf',
+      `cat("Front door effect (difference of expected values on the outcome scale) ${xName}→${yName}: ", fd_effect_gf, "\\n")`);
+  } else {
+    fdLines.push(
+      `# ⚠ ${yName} is not normally distributed (${d}) — a front-door effect on the outcome scale is not computed here:`,
+      '#   The product of the path coefficients would be a value on a mixed link scale, not a causal effect. Possible: g-formula with your own',
+      '#   chosen models (Pearl 1995; Fulcher et al. 2020, JRSS-B, generalized front-door criterion) — or report the path coefficients on the link scale',
+      '#   separately (without multiplying them into one effect).',
+      'fd_effect_freq <- NA_real_');
+  }
+}
+
 function generateBrmsCode() {
   const X = state.exposure, Y = state.outcome;
   const yName = Y ? getNodeName(Y) : 'Y';
@@ -4376,6 +4494,7 @@ function generateBrmsCode() {
       `# b_${yName}_${xv} is the causal effect of ${xName} on ${yName}, correctly estimated despite U.`,
       '',
       ...(expCoef(xName) !== xName ? [`dat$${xName}Num <- as.numeric(as.character(dat$${xName}))  # 0/1 numeric: brms gaussian does not allow a factor response`] : []),
+      ...ivApproxNoteLines(xName, yName, true),
       'library(brms)',
       `bf_${xName} <- bf(${xv} ~ ${zStr})`,
       `bf_${yName} <- bf(${yName} ~ ${xv})`,
@@ -4427,6 +4546,8 @@ function generateBrmsCode() {
     '  seed = 42',
     ')',
     'summary(fit_brms)',
+    ...scaleNoteLines(),
+    ...interactionNoteLines('fit_brms'),
   ].join('\n');
 }
 
@@ -4478,6 +4599,8 @@ function generateTMBCode() {
       `  family = ${glmmFamily}`,
       ')',
       'summary(fit_tmb)',
+      ...scaleNoteLines(),
+      ...interactionNoteLines('fit_tmb'),
     ];
   }
 
@@ -4499,6 +4622,7 @@ function generateTMBCode() {
       'library(AER)',
       `fit_iv_freq <- ivreg(${yName} ~ ${xName} | ${zStr}, data = dat)`,
       'summary(fit_iv_freq, diagnostics = TRUE)',
+      ...ivApproxNoteLines(xName, yName, false),
       '',
       '# Option B: manual 2SLS with glmmTMB (for GLM families)',
       'library(glmmTMB)',
@@ -4598,6 +4722,7 @@ function generateTMBCode() {
     fdLines.push('# For comparison: naive estimator (biased due to U)');
     fdLines.push(`fit_naive_fd <- glmmTMB(${yName} ~ ${xName}, data = dat, family = gaussian())`);
     fdLines.push(`cat("Naive estimator (biased due to U): ", fixef(fit_naive_fd)$cond["${expCoef(xName)}"], "\\n")`);
+    fdPostprocessTMB(fdLines, frontDoorMediators, fdTopology, xName, yName);
     baseCode = baseCode.concat(fdLines);
   }
 
