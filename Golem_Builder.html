@@ -5651,6 +5651,14 @@ function applyExampleParams(spec) {
 // Bedingtes Instrument (Card 1995; Distanz zur Hochschule | Region): wahrer Bildungseffekt 2,5 (Tsd. € je Jahr). Naiv ≈ 3,6 (mit Region) bzw. 3,8; 2SLS mit Region ≈ 2,5;
 //   2SLS ohne Region ≈ 4,2 (verzerrt). Der erzeugte Code kennt nur einfache Instrumente — das bedingte Instrument wird nur angezeigt.
 const EXAMPLE_PARAMS = {
+  // Front Door (Rauchen → Teer → Zellschaden; Genotyp latent): Rauchen ist binär (ca. 50 %), alle Pfadkoeffizienten 0,5. Wahr 0,25 (a · b); naiv ≈ 0,49 (R, n = 3 Mio.).
+  frontdoor: { nonRoots: { Rauchen: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  // Basis-DAGs: Die Exposition X (bei „Alle Rollen“: Therapie) ist binär (Bernoulli, ca. 50 % exponiert), alle übrigen Variablen sind normalverteilt,
+  // alle Pfadkoeffizienten 0,5 (Standard). Der Koeffizient von X ist damit der Mittelwertunterschied zwischen X = 1 und X = 0.
+  confounder: { nonRoots: { X: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  mediation_confounder: { nonRoots: { X: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  collider: { nonRoots: {}, roots: { X: ['Bernoulli', 0.5, 1] }, coefs: {} },
+  mediation: { nonRoots: {}, roots: { X: ['Bernoulli', 0.5, 1] }, coefs: {} },
   // Parameter des Moskitonetz-Beispiels (Schritt 2). Moskitonetz ist dichotom und wirkt linear (identity link) auf Malaria
   // (%-Risiko). Der Effekt ist heterogen: −15 + (−3,5 · Gesundheit). Gesundheit hat den Mittelwert 0, daher ist der Haupteffekt β = −15 exakt der ATE;
   // wer ein Netz nutzt, hat im Schnitt bessere Gesundheit → ATT ≈ −16,3, ATU ≈ −13,9 (in R mit n = 2 Mio. berechnet; Heiss 2024: −16,3 / −13,6).
@@ -5704,10 +5712,10 @@ const EXAMPLE_PARAMS = {
     roots: { Grosseltern: ['Normal', 0, 1], Viertel: ['Normal', 0, 1] },
     coefs: { 'Grosseltern>Eltern': 1, 'Grosseltern>Kinder': 0, 'Eltern>Kinder': 1, 'Viertel>Eltern': 2, 'Viertel>Kinder': 2 },
   },
-  // Two roads (S. 186): wahr −1,5; naiv ≈ −1,83; mit Club allein ≈ −1,73; mit Bildung oder Elternhaus −1,50 (R, n = 300 000).
+  // Two roads (S. 186): Bewegung ist binär (ja/nein, ca. 50 %). Wahr −1,5; naiv ≈ −2,36; mit Club allein ≈ −2,06; mit Bildung oder Elternhaus −1,49 (R, n = 3 Mio.).
   tworoads: {
     nonRoots: { Motivation: { dist: 'Normal', int: 0, sd: 0.7 }, Bildung: { dist: 'Normal', int: 13, sd: 1.5 }, Club: { dist: 'Bernoulli', int: -3.25 },
-                Bewegung: { dist: 'Normal', int: 3, sd: 1.5 }, Blutdruck: { dist: 'Normal', int: 135, sd: 8 } },
+                Bewegung: { dist: 'Bernoulli', int: 0 }, Blutdruck: { dist: 'Normal', int: 135, sd: 8 } },
     roots: { Elternhaus: ['Normal', 0, 1] },
     coefs: { 'Elternhaus>Motivation': 0.7, 'Elternhaus>Bildung': 1.5, 'Motivation>Bewegung': 1, 'Motivation>Club': 1, 'Bildung>Club': 0.25, 'Bildung>Blutdruck': -1, 'Bewegung>Blutdruck': -1.5 },
   },
@@ -5743,7 +5751,7 @@ const EXAMPLE_PARAMS = {
   },
   // Alle Rollen auf einen Blick (nur zur Veranschaulichung der Farbcodes)
   allroles: {
-    nonRoots: { Therapie: { dist: 'Normal', int: 3, sd: 1 }, Zuversicht: { dist: 'Normal', int: 5, sd: 1 }, Wohlbefinden: { dist: 'Normal', int: 50, sd: 5 }, Schwere: { dist: 'Normal', int: 0, sd: 1 }, Bewertung: { dist: 'Normal', int: 0, sd: 1 } },
+    nonRoots: { Therapie: { dist: 'Bernoulli', int: 0 }, Zuversicht: { dist: 'Normal', int: 5, sd: 1 }, Wohlbefinden: { dist: 'Normal', int: 50, sd: 5 }, Schwere: { dist: 'Normal', int: 0, sd: 1 }, Bewertung: { dist: 'Normal', int: 0, sd: 1 } },
     roots: { Los: ['Normal', 0, 1], Resilienz: ['Normal', 0, 1] },
     coefs: { 'Los>Therapie': 0.8, 'Schwere>Therapie': 0.5, 'Schwere>Wohlbefinden': -2, 'Therapie>Zuversicht': 0.6, 'Zuversicht>Wohlbefinden': 2, 'Therapie>Bewertung': 0.5, 'Wohlbefinden>Bewertung': 0.2, 'Resilienz>Schwere': 0.5, 'Resilienz>Wohlbefinden': 1.5 },
   },
@@ -6052,7 +6060,7 @@ const DAG_INFO = {
    ],
    [
     "Naiv: Zellschaden ~ Rauchen",
-    "0,45 (zu hoch)",
+    "0,49 (zu hoch)",
     "bad"
    ],
    [
@@ -6424,32 +6432,32 @@ const DAG_INFO = {
  },
  "tworoads": {
   "title": "Two roads: Bewegung → Blutdruck",
-  "story": "Senkt mehr Bewegung den Blutdruck? Das Elternhaus prägt Motivation (nicht gemessen) und Bildung. Motivation beeinflusst die Bewegung, Bildung den Blutdruck. Außerdem fließen Motivation und Bildung beide in die Club-Mitgliedschaft ein.",
+  "story": "Senkt Bewegung (ja/nein) den Blutdruck? Das Elternhaus prägt Motivation (nicht gemessen) und Bildung. Motivation beeinflusst die Bewegung, Bildung den Blutdruck. Außerdem fließen Motivation und Bildung beide in die Club-Mitgliedschaft ein.",
   "trap": "Es gibt zwei Wege von Bewegung zu Blutdruck: Der erste (über Elternhaus) ist offen und verfälscht. Der zweite läuft über den Collider Club und ist von Natur aus geschlossen. Kontrollierst du Club allein, öffnest du ihn.",
   "rows": [
    [
-    "Wahrer Effekt (mmHg je Stunde)",
+    "Wahrer Effekt (mmHg, Bewegung ja vs. nein)",
     "−1,5",
     "truth"
    ],
    [
     "Naiv",
-    "−1,83 (verzerrt)",
+    "−2,36 (verzerrt)",
     "bad"
    ],
    [
     "Mit Bildung kontrolliert",
-    "−1,51",
+    "−1,49",
     "ok"
    ],
    [
     "Mit Elternhaus kontrolliert",
-    "−1,51",
+    "−1,49",
     "ok"
    ],
    [
     "Nur Club kontrolliert",
-    "−1,73 (verzerrt)",
+    "−2,06 (verzerrt)",
     "bad"
    ]
   ],
@@ -6640,7 +6648,7 @@ const DAG_INFO = {
  },
  "allroles": {
   "title": "Alle Rollen auf einen Blick: Therapie → Wohlbefinden",
-  "story": "Ein DAG, in dem jede Knotenrolle einmal vorkommt: Therapie (X) wirkt über Zuversicht (Mediator) auf das Wohlbefinden (Y). Die Schwere der Erkrankung ist ein gemessener Confounder, Resilienz ein nicht messbarer (latenter) Faktor. Die Klinikbewertung ist ein Collider (sie hängt von Therapie und Wohlbefinden ab), und das Los entscheidet zufällig, wer Therapie bekommt (Instrument). Wahrer Effekt: Therapie erhöht die Zuversicht um 0,6 je Einheit, Zuversicht erhöht das Wohlbefinden um 2 je Einheit. Der Effekt über den Mediator ist das Produkt der beiden Pfadkoeffizienten, 0,6 · 2 = 1,2 (einen direkten Pfeil von Therapie zu Wohlbefinden gibt es nicht).",
+  "story": "Ein DAG, in dem jede Knotenrolle einmal vorkommt: Therapie (X) wirkt über Zuversicht (Mediator) auf das Wohlbefinden (Y). Die Schwere der Erkrankung ist ein gemessener Confounder, Resilienz ein nicht messbarer (latenter) Faktor. Die Klinikbewertung ist ein Collider (sie hängt von Therapie und Wohlbefinden ab), und das Los entscheidet zufällig, wer Therapie bekommt (Instrument). Wahrer Effekt: Therapie (binär: ja/nein) erhöht die Zuversicht im Mittel um 0,6, Zuversicht erhöht das Wohlbefinden um 2 je Einheit. Der Effekt über den Mediator ist das Produkt der beiden Pfadkoeffizienten, 0,6 · 2 = 1,2 (einen direkten Pfeil von Therapie zu Wohlbefinden gibt es nicht).",
   "trap": "Jede Rolle verlangt etwas anderes: Den Confounder (Schwere) musst du kontrollieren, den Collider (Bewertung) nicht, und den Mediator (Zuversicht) beim totalen Effekt auch nicht. Kontrollierst du den Collider, öffnest du den Scheinweg Therapie → Bewertung ← Wohlbefinden; kontrollierst du den Mediator, schneidest du den indirekten Effekt ab.",
   "rows": [
    [
@@ -6650,7 +6658,7 @@ const DAG_INFO = {
    ],
    [
     "Naiv: ohne Kontrolle",
-    "0,75 (zu niedrig)",
+    "0,47 (zu niedrig)",
     "bad"
    ],
    [
@@ -7334,6 +7342,7 @@ document.getElementById('btnOpenGComp').addEventListener('click', () => {
     edges:             state.edges.map(e => [getName(e.from), getName(e.to)]),
     suggestedFormula:  `${outcomeName} ~ ${exportRhsTerms.join(' + ')}`,
     outcomeDist:       getOutcomeDist(),
+    exposureDist:      (getParents(X).length === 0 ? getRootDist(X).dist : getNonRootDist(X)),   // Normal / Bernoulli / Poisson / Gamma → GComp wählt Exposure-Typ
     source:            'GolemBuilder',
     timestamp:         Date.now()
   };

@@ -249,7 +249,7 @@ input[type=text]:focus,textarea:focus,select:focus{border-color:var(--a4)}
     <div class="ib-head ib-head2">How to proceed</div>
     <strong><span class="ib-n">①</span> <a class="glo-link" href="Glossar.html#gl-dag" target="_blank" title="A Directed Acyclic Graph (DAG) is a directed graph without cycles that makes causal assumptions about a system of variables explicit and testable." style="color:inherit">DAG</a> import</strong>: the <em>Golem Builder</em> clarifies which variables you must control for. Take exposure, outcome and <a class="glo-link" href="Glossar.html#gl-adjustment-set" target="_blank" title="An adjustment set is a set of measured variables Z whose control (by including them as covariates, stratification, matching, or weighting) makes the causal effect of X on Y identifiable from observational data." style="color:inherit">adjustment set</a> from there — or enter them by hand. A banner shows whether an import is present; a button reloads it.<br>
     <strong><span class="ib-n">②</span> Model &amp; formula</strong>: the formula is suggested from the DAG and directly editable; optional variables from the DAG can be added with a click. If a <a class="glo-link" href="Glossar.html#gl-mediator" target="_blank" title="A mediator M is a variable on the causal path between treatment T and outcome Y: T → M → Y. Mediation means that part or all of the effect of T on Y is transmitted through changes in M. The direct effect (T → Y, controlling for M) and the indirect…" style="color:inherit">mediator</a> was detected, you choose between the <em>total effect</em> (mediator not in the model: X→M→Y plus X→Y) and the <em>direct effect</em> (mediator in the model: only X→Y). Plus <a class="glo-link" href="Glossar.html#gl-random-effects" target="_blank" title="Random effects are group-specific deviations from fixed population-level parameters, themselves modeled as random variables — i.e. as drawn from a higher-level distribution: u₀ⱼ ~ N(0, τ²₀)." style="color:inherit">random effects</a>, model type (brms, glmmTMB, lm/glm), family and the names of model object and dataframe.<br>
-    <strong><span class="ib-n">③</span> Settings</strong>: is the exposure binary or continuous? <em>Binary</em>: reference and treatment value, estimands (ATE / ATT / ATU, optionally conditional on a moderator to see effect heterogeneity). <em>Continuous</em>: there is no natural "treated / untreated" — you choose a contrast (min→max, Q1→Q3, ±1 SD or manual) and an artificial ATT/ATU analogue via a cutoff (median or your own value). Note the difference between the AME (effect <em>per unit</em>, a slope) and the contrast <em>from–to</em>.<br>
+    <strong><span class="ib-n">③</span> Settings</strong>: is the exposure binary or continuous? <em>Binary</em>: reference and treatment value, estimands (ATE / ATT / ATU, optionally conditional on a moderator to see effect heterogeneity). <em>Continuous</em>: there is no natural "treated / untreated" — you choose a contrast (min→max, Q1→Q3, ±1 SD or manual) and an artificial ATT/ATU analogue via a cutoff (median or your own value). Note the difference between the AME (effect <em>per unit</em>, a slope) and the contrast <em>from–to</em>. <em>Multi-level (factor)</em>: for exposures with 3 or more levels — effects of each level vs. a reference level, optionally all pairwise comparisons and the expected value per level.<br>
     <strong><span class="ib-n">④</span> Copy the R code</strong>: the code in the output field updates live. Fit your model in R (<code>brm(...)</code>) and run the code — it uses <em><a class="glo-link" href="Glossar.html#gl-marginaleffects" target="_blank" title="marginaleffects is an R package that computes interpretable quantities on the outcome scale from any fitted model (lm, glm, glmmTMB, brms, …): contrasts/differences (comparisons()), derivatives/slopes (slopes()), and predicted values (predictions())…" style="color:inherit">marginaleffects</a></em>, sets the exposure to the respective value for everyone and averages over the confounders.
 
     <div class="ib-head ib-head2">What the tool does not settle for you</div>
@@ -344,6 +344,7 @@ input[type=text]:focus,textarea:focus,select:focus{border-color:var(--a4)}
       <div class="rg">
         <label class="ri"><input type="radio" name="etype" value="binary" checked onchange="toggleExpType()"> Categorical / Binary</label>
         <label class="ri"><input type="radio" name="etype" value="metric" onchange="toggleExpType()"> Metric</label>
+        <label class="ri"><input type="radio" name="etype" value="multi" onchange="toggleExpType()"> Multi-level (factor)</label>
       </div>
     </div>
 
@@ -368,6 +369,22 @@ input[type=text]:focus,textarea:focus,select:focus{border-color:var(--a4)}
         <label class="lbl">Moderator Variable <span style="color:var(--ink3)">(effect heterogeneity)</span></label>
         <input type="text" id="inModerator" placeholder="e.g. Age" oninput="onAnyChange()">
       </div>
+    </div>
+
+    <div id="multiOpts" style="display:none">
+      <div class="field">
+        <label class="lbl">Reference level <span style="color:var(--ink3)">(optional — default: first level)</span></label>
+        <input type="text" id="inRef" placeholder="e.g. control" oninput="onAnyChange()">
+      </div>
+      <div class="field">
+        <label class="lbl">Output</label>
+        <div class="cg" style="flex-direction:column;gap:.25rem">
+          <label class="ci"><input type="checkbox" id="ckMRef" checked onchange="onAnyChange()"> Effect of each level vs. the reference</label>
+          <label class="ci"><input type="checkbox" id="ckMPair" onchange="onAnyChange()"> All pairwise comparisons</label>
+          <label class="ci"><input type="checkbox" id="ckMPred" checked onchange="onAnyChange()"> Expected value per level (do(X = level))</label>
+        </div>
+      </div>
+      <div style="font-size:.66rem;color:var(--ink3);line-height:1.5">For a factor with 3 or more levels (e.g. control / therapy A / therapy B). Every person is "seen" at every level and the results are averaged (g-computation).</div>
     </div>
 
     <div id="metOpts" style="display:none">
@@ -496,6 +513,13 @@ input[type=text]:focus,textarea:focus,select:focus{border-color:var(--a4)}
     </ul>
     <div class="hpnote">AME and ate_k are conceptually different: AME is a slope (per unit), ate_k is a total contrast (from–to). Both are causal effects when confounding is controlled.</div>
 
+    <div class="hps">Multi-level exposure — factor with ≥ 3 levels</div>
+    <ul class="hplist">
+      <li><code class="hpcode">"reference"</code> — each level vs. the reference level (first level or the one you set)</li>
+      <li><code class="hpcode">"pairwise"</code> — all pairwise comparisons (k·(k−1)/2 contrasts for k levels)</li>
+    </ul>
+    <div class="hpnote">The values are g-computation contrasts E[Y(level) − Y(reference)], averaged over all persons. There is no ATT/ATU per level here; that would require restricting the data to the respective level.</div>
+
     <div class="hps">ate_k — contrast strings in marginaleffects</div>
     <ul class="hplist">
       <li><code class="hpcode">"minmax"</code> — Min → Max of the exposure</li>
@@ -599,6 +623,13 @@ function loadLS() {
       if (fam) document.getElementById('inFamily').value = fam;
     }
 
+    // Exposure type from the exposure's distribution in the Golem Builder: only Bernoulli = categorical/binary, otherwise metric
+    // (otherwise a continuous exposure is factor-coded with very many levels → avg_comparisons() fails)
+    if (d.exposureDist) {
+      const et = document.querySelector(`input[name=etype][value="${d.exposureDist === 'Bernoulli' ? 'binary' : 'metric'}"]`);
+      if (et) et.checked = true;
+    }
+
     // Variable role classification + render
     ST.varRoles = classifyVars(d);
     renderVarRoles(ST.varRoles);
@@ -618,7 +649,8 @@ function loadLS() {
     const ts = d.timestamp ? new Date(d.timestamp).toLocaleTimeString('en-GB') : '';
     const effLabel = d.effectType === 'direct' ? ' · Direct Effect' : d.effectType === 'total' ? ' · Total Effect' : '';
     banner.className = 'imp-ok';
-    banner.textContent = `✓ Golem Builder Import${ts ? ' · ' + ts : ''}${effLabel}`;
+    const expLabel = d.exposureDist && d.exposureDist !== 'Bernoulli' ? ' · exposure metric (continuous)' : '';
+    banner.textContent = `✓ Golem Builder Import${ts ? ' · ' + ts : ''}${effLabel}${expLabel}`;
     onAnyChange();
   } catch(e) {
     banner.className = 'imp-warn'; banner.textContent = 'ℹ Import error — manual entry';
@@ -1020,9 +1052,10 @@ function renderVarRoles(roles) {
 // TOGGLES
 // ═══════════════════════════════════════════════════════
 function toggleExpType() {
-  const isMet = document.querySelector('input[name=etype]:checked').value === 'metric';
-  document.getElementById('binOpts').style.display = isMet ? 'none' : '';
-  document.getElementById('metOpts').style.display = isMet ? '' : 'none';
+  const et = document.querySelector('input[name=etype]:checked').value;
+  document.getElementById('binOpts').style.display   = et === 'binary' ? '' : 'none';
+  document.getElementById('metOpts').style.display   = et === 'metric' ? '' : 'none';
+  document.getElementById('multiOpts').style.display = et === 'multi' ? '' : 'none';
   onAnyChange();
 }
 
@@ -1216,6 +1249,7 @@ function generateLive() {
   const isBrms    = mtype === 'brms';
   const hasRE     = p ? p.hasRE : !!re.trim();
   const isBinary  = document.querySelector('input[name=etype]:checked').value === 'binary';
+  const isMulti   = document.querySelector('input[name=etype]:checked').value === 'multi';
   const isFactor  = document.getElementById('ckFactor').checked;
   const v0        = document.getElementById('inV0').value.trim() || '0';
   const v1        = document.getElementById('inV1').value.trim() || '1';
@@ -1241,7 +1275,9 @@ function generateLive() {
   let fullFml = fml;
   if (fml && re && !fml.includes(re)) fullFml = `${fml} + ${re}`;
 
-  const familyStr = document.getElementById('inFamily').value.trim() || 'gaussian()';
+  const familyStrRaw = document.getElementById('inFamily').value.trim() || 'gaussian()';
+  // bernoulli() ist eine brms-Familie; glmmTMB und glm kennen nur binomial() (sonst: Fehler "konnte Funktion bernoulli nicht finden")
+  const familyStr = isBrms ? familyStrRaw : familyStrRaw.replace(/^bernoulli\(/, 'binomial(');
   const fmlForFit = rFormula(fullFml || (exp && out ? `${out} ~ ${exp}` : `outcome ~ exposure`));
 
   let c = '';
@@ -1249,8 +1285,15 @@ function generateLive() {
 
   // Model fitting template
   c += `# ══ STEP 1: FIT MODEL ════════════════════════════════════════════════════════\n`;
+  if (isMulti) {
+    const refLvl = (document.getElementById('inRef').value || '').trim().replace(/"/g, '');
+    c += `${datR}$${expR} <- as.factor(${datR}$${expR})  # ''' + ('Mehrstufiger Faktor' if 'en/' not in p else 'Multi-level factor') + '''\n`;
+    if (refLvl) c += `${datR}$${expR} <- relevel(${datR}$${expR}, ref = "${refLvl}")  # ''' + ('Referenzstufe' if 'en/' not in p else 'reference level') + '''\n`;
+  }
   if (isBinary && isFactor) {
     c += `${datR}$${expR} <- as.factor(${datR}$${expR})  # factor encoding — required for levels() calls below\n`;
+    c += `if (nlevels(${datR}$${expR}) != 2) stop("${expR} has ", nlevels(${datR}$${expR}), " levels — the categorical/binary mode is meant for exactly 2 levels. For a continuous or multi-level exposure choose 'Metric' in the tool.")
+`;
   }
   if (mtype === 'brms') {
     c += `${modR} <- brm(\n  formula = ${fmlForFit},\n  data    = ${datR},\n  family  = ${familyStr},\n  chains  = 4, iter = 2000, warmup = 1000,\n  cores   = parallel::detectCores()\n)\n\n`;
@@ -1394,11 +1437,53 @@ function generateLive() {
 
     if (showCond && moderator) {
       c += `# 3 — Conditional effect: effect heterogeneity over ${moderator}\n`;
-      c += `plot_comparisons(${modR}, variables=${varSpec}, condition="${moderator}"${hasRE && isBrms ? ', re_formula=NA' : ''}) +\n`;
+      c += `plot_comparisons(${modR}, variables=${varSpec}, condition="${moderator}"${hasRE && isBrms ? ', re_formula=NA' : ''}${mtype === 'glmmTMB' ? ', vcov = TRUE' : ''}) +\n`;
       c += `  labs(title=paste("Conditional effect of '${exp}'"),\n`;
       c += `       subtitle="Effect heterogeneity — moderator '${moderator}'",\n`;
       c += `       y=paste("Causal effect on '${out}'"), x="${moderator}") +\n`;
       c += `  theme_minimal(base_size=13)\n\n`;
+    }
+
+  } else if (isMulti) {
+    // MULTI-LEVEL FACTOR: contrasts of each level vs. reference / pairwise, expected value per level
+    const showMRef  = document.getElementById('ckMRef').checked;
+    const showMPair = document.getElementById('ckMPair').checked;
+    const showMPred = document.getElementById('ckMPred').checked;
+    c += `# ── Multi-level exposure (factor) ──────────────────────────────────────────────────\n`;
+    c += `# Levels (the first one is the reference; you can change it above):\n`;
+    c += `levels(${datR}$${expR})\n\n`;
+    if (showMRef) {
+    c += `# ── ATE vs. the reference level (per level) ────────────────────────────────\n`;
+    c += `# Every person is "seen" at each level (X = level) and then averaged:\n`;
+    c += `# E[Y(level)] − E[Y(reference)] — true g-computation, not a comparison of "typical persons".\n`;
+      c += `ate_ref <- avg_comparisons(\n  ${modR},\n  variables  = list(${expR} = "reference"),\n  newdata    = ${datR},\n  conf_level = 0.95${reArg}\n)\nprint(ate_ref)\n\n`;
+    }
+    if (showMPair) {
+    c += `# ── All pairwise comparisons ───────────────────────────────────────────────\n`;
+      c += `ate_pair <- avg_comparisons(\n  ${modR},\n  variables  = list(${expR} = "pairwise"),\n  newdata    = ${datR},\n  conf_level = 0.95${reArg}\n)\nprint(ate_pair)\n\n`;
+    }
+    if (showMPred) {
+    c += `# ── Expected value per level: E[Y | do(X = level)] ──────────────────────────\n`;
+      c += `pred_lvl <- avg_predictions(\n  ${modR},\n  variables  = "${expR}",\n  newdata    = ${datR},\n  conf_level = 0.95${reArg}\n)\nprint(pred_lvl)\n\n`;
+    }
+    if (!showMRef && !showMPair && !showMPred) c += `# Activate at least one output.\n\n`;
+
+    c += `# ══ VISUALIZATION ════════════════════════════════════════════════════════════\n\n`;
+    if (showMPred) {
+      c += `# 1 — Expected value per level\n`;
+      c += `ggplot(as.data.frame(pred_lvl), aes(x = ${expR}, y = estimate, ymin = conf.low, ymax = conf.high)) +\n`;
+      c += `  geom_pointrange(color = "#5a8a2a", linewidth = 0.8) +\n`;
+      c += `  labs(title = "G-computation: expected value per level", x = "${exp}", y = "E[${out} | do(${exp} = level)]") +\n`;
+      c += `  theme_minimal(base_size = 13)\n\n`;
+    }
+    if (showMRef) {
+      c += `# 2 — Effects vs. the reference\n`;
+      c += `ggplot(as.data.frame(ate_ref), aes(x = estimate, xmin = conf.low, xmax = conf.high, y = contrast)) +\n`;
+      c += `  geom_pointrange(color = "#5a8a2a", linewidth = 0.8) +\n`;
+      c += `  geom_vline(xintercept = 0, linetype = "dashed", color = "gray60") +\n`;
+      c += `  labs(title = "G-computation (multi-level): effect vs. the reference", subtitle = paste("Adj.-Set:", "${adjStr}"),\n`;
+      c += `       x = paste("Causal effect on", "${out}"), y = NULL) +\n`;
+      c += `  theme_minimal(base_size = 13)\n\n`;
     }
 
   } else {
@@ -1508,7 +1593,7 @@ function generateLive() {
     c += `  theme_minimal(base_size = 13) + theme(legend.position = "none")\n\n`;
 
     c += `# 3 — Marginal slope (linearity check)\n`;
-    c += `plot_slopes(${modR}, variables = "${exp}", condition = "${exp}"${hasRE && isBrms ? ', re_formula = NA' : ''}) +\n`;
+    c += `plot_slopes(${modR}, variables = "${exp}", condition = "${exp}"${hasRE && isBrms ? ', re_formula = NA' : ''}${mtype === 'glmmTMB' ? ', vcov = TRUE' : ''}) +\n`;
     c += `  geom_hline(yintercept = 0, linetype = "dashed", color = "gray60") +\n`;
     c += `  labs(title = "Marginal effect along exposure (linearity check)",\n`;
     c += `       subtitle = "Constant = linear effect; non-constant = nonlinear / interaction",\n`;
@@ -1583,6 +1668,13 @@ function generateLive() {
       }
       if (!showATE && !showATT && !showATU)
         c += `# Activate at least one estimand (ATE/ATT/ATU) for export.\n`;
+    } else if (isMulti) {
+      if (document.getElementById('ckMRef').checked) {
+        c += `dr_ref <- posterior_draws(ate_ref)\n`;
+        c += `dm_ate_ref <- as.data.frame(split(dr_ref$draw, dr_ref$contrast))   # eine Spalte je Kontrast\n`;
+        c += `write.csv(dm_ate_ref, "${exp}_${out}_ATE_ref_dm.csv", row.names = FALSE)\n`;
+        c += `# → In the Decision Maker: one column per contrast (column names = contrasts)\n`;
+      } else c += `# Enable "Effect of each level vs. the reference" for the export.\n`;
     } else {
       c += `dm_ame <- data.frame(AME = posterior_draws(ame)$draw)\n`;
       c += `write.csv(dm_ame, "${exp}_${out}_AME_dm.csv", row.names = FALSE)\n`;

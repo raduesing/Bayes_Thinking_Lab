@@ -5639,6 +5639,14 @@ function applyExampleParams(spec) {
 // Conditional instrument (Card 1995; distance to college | region): true education effect 2.5 (thousand € per year). Naive ≈ 3.6 (with Region) or 3.8; 2SLS with Region ≈ 2.5;
 //   2SLS without Region ≈ 4.2 (biased). The generated code only knows simple instruments — the conditional instrument is display only.
 const EXAMPLE_PARAMS = {
+  // Front door (Smoking → Tar → CellDamage; Genotype latent): Smoking is binary (about 50 %), all path coefficients 0.5. True 0.25 (a · b); naive ≈ 0.49 (R, n = 3 million).
+  frontdoor: { nonRoots: { Smoking: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  // Basis-DAGs: Die Exposition X (bei „Alle Rollen“: Therapie) ist binär (Bernoulli, ca. 50 % exponiert), alle übrigen Variablen sind normalverteilt,
+  // alle Pfadkoeffizienten 0,5 (Standard). Der Koeffizient von X ist damit der Mittelwertunterschied zwischen X = 1 und X = 0.
+  confounder: { nonRoots: { X: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  mediation_confounder: { nonRoots: { X: { dist: 'Bernoulli', int: 0 } }, roots: {}, coefs: {} },
+  collider: { nonRoots: {}, roots: { X: ['Bernoulli', 0.5, 1] }, coefs: {} },
+  mediation: { nonRoots: {}, roots: { X: ['Bernoulli', 0.5, 1] }, coefs: {} },
   // Parameters of the mosquito-net example (step 2). MosquitoNet is binary and acts linearly (identity link) on Malaria
   // (risk in %). The effect is heterogeneous: −15 + (−3.5 · Health). Health has mean 0, so the main effect β = −15 is exactly the ATE;
   // net users have better health on average → ATT ≈ −16.3, ATU ≈ −13.9 (computed in R with n = 2 million; Heiss 2024: −16.3 / −13.6).
@@ -5692,10 +5700,10 @@ const EXAMPLE_PARAMS = {
     roots: { Grandparents: ['Normal', 0, 1], District: ['Normal', 0, 1] },
     coefs: { 'Grandparents>Parents': 1, 'Grandparents>Children': 0, 'Parents>Children': 1, 'District>Parents': 2, 'District>Children': 2 },
   },
-  // Two roads (p. 186): true −1.5; naive ≈ −1.83; with Club alone ≈ −1.73; with Education or Family −1.50 (R, n = 300,000).
+  // Two roads (p. 186): Exercise is binary (yes/no, about 50 %). True −1.5; naive ≈ −2.36; with Club alone ≈ −2.06; with Education or Family −1.49 (R, n = 3 million).
   tworoads: {
     nonRoots: { Motivation: { dist: 'Normal', int: 0, sd: 0.7 }, Education: { dist: 'Normal', int: 13, sd: 1.5 }, Club: { dist: 'Bernoulli', int: -3.25 },
-                Exercise: { dist: 'Normal', int: 3, sd: 1.5 }, BloodPress: { dist: 'Normal', int: 135, sd: 8 } },
+                Exercise: { dist: 'Bernoulli', int: 0 }, BloodPress: { dist: 'Normal', int: 135, sd: 8 } },
     roots: { Family: ['Normal', 0, 1] },
     coefs: { 'Family>Motivation': 0.7, 'Family>Education': 1.5, 'Motivation>Exercise': 1, 'Motivation>Club': 1, 'Education>Club': 0.25, 'Education>BloodPress': -1, 'Exercise>BloodPress': -1.5 },
   },
@@ -5731,7 +5739,7 @@ const EXAMPLE_PARAMS = {
   },
   // Alle Rollen auf einen Blick (nur zur Veranschaulichung der Farbcodes)
   allroles: {
-    nonRoots: { Therapy: { dist: 'Normal', int: 3, sd: 1 }, Confidence: { dist: 'Normal', int: 5, sd: 1 }, Wellbeing: { dist: 'Normal', int: 50, sd: 5 }, Severity: { dist: 'Normal', int: 0, sd: 1 }, Rating: { dist: 'Normal', int: 0, sd: 1 } },
+    nonRoots: { Therapy: { dist: 'Bernoulli', int: 0 }, Confidence: { dist: 'Normal', int: 5, sd: 1 }, Wellbeing: { dist: 'Normal', int: 50, sd: 5 }, Severity: { dist: 'Normal', int: 0, sd: 1 }, Rating: { dist: 'Normal', int: 0, sd: 1 } },
     roots: { Lottery: ['Normal', 0, 1], Resilience: ['Normal', 0, 1] },
     coefs: { 'Lottery>Therapy': 0.8, 'Severity>Therapy': 0.5, 'Severity>Wellbeing': -2, 'Therapy>Confidence': 0.6, 'Confidence>Wellbeing': 2, 'Therapy>Rating': 0.5, 'Wellbeing>Rating': 0.2, 'Resilience>Severity': 0.5, 'Resilience>Wellbeing': 1.5 },
   },
@@ -6040,7 +6048,7 @@ const DAG_INFO = {
    ],
    [
     "Naive: CellDamage ~ Smoking",
-    "0.45 (too high)",
+    "0.49 (too high)",
     "bad"
    ],
    [
@@ -6412,32 +6420,32 @@ const DAG_INFO = {
  },
  "tworoads": {
   "title": "Two roads: Exercise → BloodPress",
-  "story": "Does more exercise lower blood pressure? Family shapes motivation (not measured) and education. Motivation influences exercise, education influences blood pressure. In addition, motivation and education both feed into club membership.",
+  "story": "Does exercise (yes/no) lower blood pressure? Family shapes motivation (not measured) and education. Motivation influences exercise, education influences blood pressure. In addition, motivation and education both feed into club membership.",
   "trap": "There are two routes from exercise to blood pressure: the first (via family) is open and biases. The second runs through the collider Club and is closed by nature. If you control for Club alone, you open it.",
   "rows": [
    [
-    "True effect (mmHg per hour)",
+    "True effect (mmHg, exercise yes vs. no)",
     "−1.5",
     "truth"
    ],
    [
     "Naive",
-    "−1.83 (biased)",
+    "−2.36 (biased)",
     "bad"
    ],
    [
     "Controlling for Education",
-    "−1.51",
+    "−1.49",
     "ok"
    ],
    [
     "Controlling for Family",
-    "−1.51",
+    "−1.49",
     "ok"
    ],
    [
     "Controlling for Club only",
-    "−1.73 (biased)",
+    "−2.06 (biased)",
     "bad"
    ]
   ],
@@ -6628,7 +6636,7 @@ const DAG_INFO = {
  },
  "allroles": {
   "title": "All roles at a glance: Therapy → Wellbeing",
-  "story": "A DAG in which every node role appears once: therapy (X) acts on wellbeing (Y) through confidence (mediator). The severity of the illness is a measured confounder, resilience an unmeasurable (latent) factor. The clinic rating is a collider (it depends on therapy and wellbeing), and the lottery randomly decides who gets therapy (instrument). True effect: therapy raises confidence by 0.6 per unit, confidence raises wellbeing by 2 per unit. The effect through the mediator is the product of the two path coefficients, 0.6 · 2 = 1.2 (there is no direct arrow from therapy to wellbeing).",
+  "story": "A DAG in which every node role appears once: therapy (X) acts on wellbeing (Y) through confidence (mediator). The severity of the illness is a measured confounder, resilience an unmeasurable (latent) factor. The clinic rating is a collider (it depends on therapy and wellbeing), and the lottery randomly decides who gets therapy (instrument). True effect: therapy (binary: yes/no) raises confidence by 0.6 on average, confidence raises wellbeing by 2 per unit. The effect through the mediator is the product of the two path coefficients, 0.6 · 2 = 1.2 (there is no direct arrow from therapy to wellbeing).",
   "trap": "Each role requires something different: you must control for the confounder (severity), but not for the collider (rating), and for the total effect not for the mediator (confidence) either. If you control for the collider, you open the spurious path Therapy → Rating ← Wellbeing; if you control for the mediator, you cut off the indirect effect.",
   "rows": [
    [
@@ -6638,7 +6646,7 @@ const DAG_INFO = {
    ],
    [
     "Naive: no control",
-    "0.75 (too low)",
+    "0.47 (too low)",
     "bad"
    ],
    [
@@ -7319,6 +7327,7 @@ document.getElementById('btnOpenGComp').addEventListener('click', () => {
     edges:             state.edges.map(e => [getName(e.from), getName(e.to)]),
     suggestedFormula:  `${outcomeName} ~ ${exportRhsTerms.join(' + ')}`,
     outcomeDist:       getOutcomeDist(),
+    exposureDist:      (getParents(X).length === 0 ? getRootDist(X).dist : getNonRootDist(X)),   // Normal / Bernoulli / Poisson / Gamma → GComp wählt Exposure-Typ
     source:            'GolemBuilder',
     timestamp:         Date.now()
   };
