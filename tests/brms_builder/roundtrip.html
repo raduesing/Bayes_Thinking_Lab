@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>brms Builder ↔ PP-Check — Round-Trip-Test (nur für tests/brms_builder)</title>
+<!--
+  Voraussetzung: über einen lokalen Webserver ausliefern (gleicher Origin für beide iframes, localStorage-Brücke), z. B.
+  `py -m http.server 8731` im repo-Ordner und http://localhost:8731/tests/brms_builder/roundtrip.html öffnen.
+  Test: Builder-Konfiguration → exportToPPC() → PP-Check importFromBuilder() → PP-Check exportToBuilder() → Builder importFromPPC()
+  und Vergleich des Builder-Zustands vor/nach (Familie, Prädiktoren, Grade, Interaktionen, Priors, RE, distributional).
+  Außerdem wird der PP-Check-Zustand nach dem Import direkt gegen die gesendeten Werte geprüft.
+  ?html=en testet die EN-Versionen. Ergebnis: JSON in <pre id="out">.
+-->
+<pre id="out">PENDING</pre>
+<iframe id="b" style="width:1200px;height:700px"></iframe>
+<iframe id="p" style="width:1200px;height:700px"></iframe>
+<script>
+const q = new URLSearchParams(location.search), EN = q.get('html') === 'en', DIR = EN ? '../../en/' : '../../';
+const FAMS = ['gaussian','student','bernoulli','poisson','Gamma','lognormal','shifted_lognormal','skew_normal','negbinomial','binomial','Beta','beta_binomial','zero_inflated_beta','zero_one_inflated_beta','cumulative','categorical'];
+const B = document.getElementById('b'), P = document.getElementById('p');
+const load = (fr, url) => new Promise(r => { fr.addEventListener('load', () => setTimeout(r, 1200), { once: true }); fr.src = url; });
+const norm = s => String(s).replace(/-?\d+\.?\d*(e-?\d+)?/g, m => String(parseFloat(m))).replace(/\s+/g, '');
+(async () => {
+  const bust = '?_=' + Date.now();   // Browser-Cache umgehen (Server liefert ohne Cache-Header)
+  await load(B, DIR + 'Brms_model_builder.html' + bust); await load(P, DIR + 'Bayesian_PP_Check.html' + bust);
+  const wb = B.contentWindow, wp = P.contentWindow, db = wb.document;
+  wb.open = () => null; wp.open = () => null;
+  const set = (id, v) => { const el = db.getElementById(id); el.value = v; el.dispatchEvent(new wb.Event('input', { bubbles: true })); };
+  const setBuilder = c => {
+    // DOM-Zustand der vorigen Konfiguration zurücksetzen, bevor setFamily() update() aufruft (sonst entstehen verwaiste Prior-Zeilen, z. B. alte Slope-Variablen)
+    db.getElementById('has-re').checked = false; db.getElementById('re-slope-vars').value = ''; db.getElementById('re-type').value = 'int';
+    wb.eval('userPriors = {}; inters = []; predictorNames = []; predictorDegrees = [];');
+    wb.setFamily(c.fam); set('outcome', 'y');
+    wb.eval('predictorNames = ' + JSON.stringify(c.preds || []) + '; predictorDegrees = ' + JSON.stringify(c.deg || []) + '; inters = ' + JSON.stringify(c.inters || []) + ';');
+    wb.renderPredList();
+    const re = db.getElementById('has-re'); re.checked = !!c.re; re.dispatchEvent(new wb.Event('change', { bubbles: true }));
+    if (c.re) { db.getElementById('re-type').value = c.re; set('group-var', c.group || 'subject'); if (c.re === 'slope') set('re-slope-vars', c.slope || ''); }
+    wb.update();
+    if (c.dist) { c.dist.forEach(p => { const ck = db.querySelector(`.d-ck[data-p="${p.p}"]`); if (ck) { ck.checked = true; } }); wb.update();
+      c.dist.forEach(p => { const el = db.querySelector(`.d-pre[data-p="${p.p}"]`); if (el) el.value = p.preds || ''; }); wb.update(); }
+    Object.entries(c.priors || {}).forEach(([k, v]) => wb.eval('userPriors[' + JSON.stringify(k) + '] = ' + JSON.stringify(v)));
+    wb.update();
+  };
+  const snap = () => ({
+    fam: wb.eval('FAMILY'), preds: wb.eval('predictorNames.filter(Boolean)'), deg: wb.eval('predictorNames.filter(Boolean).map((n, i) => predictorDegrees[i] || 1)'),
+    inters: wb.eval('inters.slice()'), re: db.getElementById('has-re').checked, group: db.getElementById('group-var').value,
+    retype: db.getElementById('re-type').value, slope: db.getElementById('re-slope-vars').value.split(',').map(s => s.trim()).filter(Boolean).join(','),
+    dist: [...db.querySelectorAll('.d-ck')].filter(c => c.checked).map(c => c.dataset.p + ':' + db.querySelector(`.d-pre[data-p="${c.dataset.p}"]`).value.split(',').map(s => s.trim()).filter(Boolean).join('+')).sort().join('|'),
+    priors: JSON.parse(wb.eval('JSON.stringify(userPriors)')) });
+  const cfgs = [];
+  const pri0 = { mu_int: 'normal(1.5, 0.7)', mu_b_x1: 'normal(0.2, 0.3)', mu_b_x2: 'student_t(4, 0, 0.8)', fixed_sigma: 'exponential(2)' };
+  for (const fam of FAMS) {
+    const HAS_SIGMA = ['gaussian', 'student', 'lognormal', 'shifted_lognormal', 'skew_normal'].includes(fam);
+    const pri = { ...pri0 }; if (!HAS_SIGMA) delete pri.fixed_sigma;
+    cfgs.push({ fam, tag: 'basis', preds: ['x1', 'x2'], priors: pri });
+    cfgs.push({ fam, tag: 'poly+inter', preds: ['x1', 'x2'], deg: [3, 2], inters: ['x1:x2'], priors: { ...pri, 'mu_b_I(x1^2)': 'normal(0.1, 0.4)', 'mu_b_x1:x2': 'normal(0.3, 0.6)' } });
+    cfgs.push({ fam, tag: 'poly-dotted-name', preds: ['age.c', 'x2'], deg: [2, 1] });
+    cfgs.push({ fam, tag: 're-slope', preds: ['x1', 'x2'], re: 'slope', slope: 'x1', group: 'subject', priors: { ...pri, re_sd_int: 'normal(0, 0.9)', re_sd_slp_x1: 'student_t(5, 0, 0.9)', re_cor: 'lkj(3)' } });
+    cfgs.push({ fam, tag: 'dist', preds: ['x1', 'x2'], dist: 'ALL' });
+  }
+  const res = [];
+  for (const c0 of cfgs) {
+    const c = { ...c0 };
+    if (c.dist === 'ALL') c.dist = [...(() => { wb.setFamily(c.fam); return [...db.querySelectorAll('.d-ck')].map(x => x.dataset.p); })()].map(p => ({ p, preds: 'x2' }));
+    const rec = { fam: c.fam, tag: c.tag, diffs: [] };
+    try {
+      setBuilder(c); const A = snap();
+      localStorage.removeItem('brms2ppc'); localStorage.removeItem('ppc2brms');
+      wb.exportToPPC(); const sent = JSON.parse(localStorage.getItem('brms2ppc'));
+      wp.importFromBuilder();
+      const ppc = JSON.parse(wp.eval(`JSON.stringify({ model: MODEL, preds: predictors.map(p => ({ n: p.name, d: p.degree })), inters: interTerms.map(t => t.name), lmm: USE_LMM })`));
+      const expModel = { linear: 'linear', gaussian: 'linear', bernoulli: 'logistic', Gamma: 'gamma', Beta: 'beta_reg' }[c.fam] || c.fam;
+      if (ppc.model !== expModel) rec.diffs.push(`PPC-Modell ${ppc.model} ≠ ${expModel}`);
+      const wantPreds = (c.preds || []).map((n, i) => n + '^' + ((c.deg && c.deg[i]) || 1)).join(','), gotPreds = ppc.preds.map(p => p.n + '^' + p.d).join(',');
+      if (wantPreds !== gotPreds) rec.diffs.push(`PPC-Prädiktoren ${gotPreds} ≠ ${wantPreds}`);
+      if (ppc.inters.join(',') !== (c.inters || []).join(',')) rec.diffs.push(`PPC-Interaktionen ${ppc.inters} ≠ ${c.inters || []}`);
+      rec.debug = { sentDist: sent.distPriors, ppcAfterImport: JSON.parse(wp.eval('JSON.stringify({ p: predictors.map(p => p.name), dsb: distSigBetas.map(b => b.predIdx + ":" + b.active), dnb: distNuBetas.map(b => b.predIdx + ":" + b.active) })')) };
+      wp.exportToBuilder();
+      rec.debug.back = JSON.parse(localStorage.getItem('ppc2brms')).distPriors;
+      wb.eval('userPriors = {}; inters = []; predictorNames = []; predictorDegrees = [];'); wb.setFamily('gaussian');
+      db.getElementById('has-re').checked = false; db.querySelectorAll('.d-ck').forEach(x => { x.checked = false; });
+      wb.importFromPPC(); wb.update();
+      const Bs = snap();
+      for (const k of ['fam', 'preds', 'deg', 'inters']) if (JSON.stringify(A[k]) !== JSON.stringify(Bs[k])) rec.diffs.push(`${k}: ${JSON.stringify(A[k])} → ${JSON.stringify(Bs[k])}`);
+      const lmmOk = ['gaussian', 'student'].includes(c.fam);
+      if (lmmOk && A.re) for (const k of ['re', 'retype', 'slope']) if (A[k] !== Bs[k]) rec.diffs.push(`${k}: ${A[k]} → ${Bs[k]}`);
+      if (lmmOk && !A.re && Bs.re) rec.diffs.push('RE nach Rückweg aktiv, obwohl im Builder aus');
+      if (A.dist !== Bs.dist) rec.diffs.push(`distributional: ${A.dist} → ${Bs.dist}`);
+      for (const [k, v] of Object.entries(A.priors)) {
+        if (k.startsWith('re_') && (!lmmOk || !A.re)) continue;
+        const fixedMap = { fixed_nu: 'nu', fixed_shape: 'shape', fixed_phi: 'phi', fixed_ndt: 'ndt', fixed_alpha_skew: 'alpha', fixed_zi: 'zi', fixed_zoi: 'zoi', fixed_coi: 'coi', fixed_sigma: 'sigma' };
+        if (fixedMap[k] && A.dist.split('|').some(x => x.startsWith(fixedMap[k] + ':'))) continue;   // fester Prior ist bei distributionalem Parameter ohne Bedeutung        // PP-Check kennt Random Effects nur für linear/student
+        const g = Bs.priors[k];
+        if (g === undefined) rec.diffs.push(`Prior ${k} fehlt nach Rückweg (war ${v})`);
+        else if (norm(g) !== norm(v)) rec.diffs.push(`Prior ${k}: ${v} → ${g}`);
+      }
+    } catch (e) { rec.diffs.push('EXC ' + String(e && e.stack || e).slice(0, 300)); }
+    res.push(rec);
+  }
+  document.getElementById('out').textContent = 'JSON_BEGIN' + btoa(unescape(encodeURIComponent(JSON.stringify(res)))) + 'JSON_END';
+})();
+</script>

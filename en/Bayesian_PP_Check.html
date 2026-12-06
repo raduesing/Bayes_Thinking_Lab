@@ -1077,6 +1077,12 @@ function cvRgb(varName) { return hexRgb(cv(varName)); }
 function gn(id) { const el=document.getElementById(id); return el ? parseFloat(el.value)||0 : 0; }
 function gv(id) { const el=document.getElementById(id); return el ? el.value : ''; }
 
+// Ein Range-Slider rastet auf min + k·step ein. Liegt min nicht auf dem Raster (z. B. min = 0,01 bei step = 0,05), werden
+// "runde" Werte unerreichbar (2 → 2,01) — auch beim Import aus dem Builder. Deshalb min auf ein Vielfaches von step legen
+// (aufgerundet, bei positivem min also immer > 0).
+function snapMinToStep(mn, step) {
+  return Number((Math.ceil(mn / step - 1e-9) * step).toFixed(6));
+}
 function setSigRange() {
   const p1 = document.getElementById('sig-p1');
   const p2 = document.getElementById('sig-p2');
@@ -1088,7 +1094,7 @@ function setSigRange() {
     // Adaptive step: fine for small ranges, coarser for large
     const p1range = p1max - p1min;
     const p1step = p1range <= 1 ? 0.01 : p1range <= 5 ? 0.05 : p1range <= 20 ? 0.1 : 0.5;
-    p1.min  = p1min;
+    p1.min  = snapMinToStep(p1min, p1step);
     p1.max  = p1max;
     p1.step = p1step;
     // Clamp current value to new range
@@ -1098,7 +1104,7 @@ function setSigRange() {
   if (p2) {
     const p2range = p2max - p2min;
     const p2step = p2range <= 1 ? 0.01 : p2range <= 5 ? 0.05 : p2range <= 20 ? 0.1 : 0.5;
-    p2.min  = p2min;
+    p2.min  = snapMinToStep(p2min, p2step);
     p2.max  = p2max;
     p2.step = p2step;
     p2.value = Math.min(Math.max(parseFloat(p2.value), p2min), p2max);
@@ -1405,7 +1411,7 @@ function setReIntRange() {
   const mx = parseFloat(document.getElementById('re-int-p1-max')?.value) || 5;
   const range = mx - mn;
   const step = range <= 1 ? 0.01 : range <= 5 ? 0.05 : range <= 20 ? 0.1 : 0.5;
-  sl.min = mn; sl.max = mx; sl.step = step;
+  sl.min = snapMinToStep(mn, step); sl.max = mx; sl.step = step;
   sl.value = Math.min(Math.max(parseFloat(sl.value), mn), mx);
   const dp = document.getElementById('d-reip'); if (dp) dp.textContent = parseFloat(sl.value).toFixed(2);
   if (lastSimA) { clearTimeout(lazyTimer); lazyTimer = setTimeout(render, 300); }
@@ -1416,7 +1422,7 @@ function setReSlpRange() {
   const mx = parseFloat(document.getElementById('re-slp-p1-max')?.value) || 5;
   const range = mx - mn;
   const step = range <= 1 ? 0.01 : range <= 5 ? 0.05 : range <= 20 ? 0.1 : 0.5;
-  sl.min = mn; sl.max = mx; sl.step = step;
+  sl.min = snapMinToStep(mn, step); sl.max = mx; sl.step = step;
   sl.value = Math.min(Math.max(parseFloat(sl.value), mn), mx);
   const dp = document.getElementById('d-resp'); if (dp) dp.textContent = parseFloat(sl.value).toFixed(2);
   if (lastSimA) { clearTimeout(lazyTimer); lazyTimer = setTimeout(render, 300); }
@@ -2160,7 +2166,7 @@ function buildConfigA() {
     distSigBetas:  activeDistSigBetas,
     // Distributional ν (Student-t only)
     distNuOn,
-    distNuIntMu:  gn('dn-mu')  || 1,
+    distNuIntMu:  (v => Number.isFinite(v) ? v : 1)(parseFloat(gv('dn-mu'))),   // 0 ist ein gültiger Wert (nicht || 1)
     distNuIntSig: gn('dn-sig') || 1,
     distNuBetas:  activeDistNuBetas,
     // Distributional shape/phi/ndt/alpha/zi/zoi/coi — keyed by dpar name
@@ -3172,7 +3178,10 @@ function plotInterLines(el, draws, interIdx, interTerm, colVar) {
 // "I(x1^2)" -> "Ix1E2"). Prior coef="..." strings must use this sanitized form, not
 // the raw formula term, or brms rejects the prior as matching no model parameter.
 function brmsCoefName(term) {
-  return term.replace(/[()]/g, '').replace(/\^/g, 'E');
+  if (term.includes(':')) return term.split(':').map(brmsCoefName).join(':');
+  const m = term.match(/^I\((.+)\^(\d+)\)$/);
+  if (m) return 'I' + brmsSafeName(m[1]) + 'E' + m[2];
+  return brmsSafeName(term).replace(/[()]/g, '').replace(/\^/g, 'E');
 }
 // Predictor/interaction names only reach this file via Builder's exportToPPC() (no direct
 // text input here), but brmsCode() pastes them into the generated R formula as BARE
@@ -3183,10 +3192,19 @@ function brmsCoefName(term) {
 // name (anything but letters/digits/./_, digit-leading, or a reserved word).
 const R_RESERVED = new Set(['if','else','repeat','while','function','for','in','next','break',
   'TRUE','FALSE','NULL','Inf','NaN','NA','NA_integer_','NA_real_','NA_character_','NA_complex_']);
+// brms akzeptiert nur syntaktisch gültige R-Namen (Backticks werden von brms intern verloren → Fehler "variable names are
+// invalid"). Wie make.names(): ungültige Zeichen → ".", Ziffer/Unterstrich am Anfang → Präfix "X", reserviertes Wort → "."
+// angehängt; die Datenspalten werden im erzeugten Code umbenannt (siehe Brms_model_builder.html, brmsSafeName()).
+function brmsSafeName(name) {
+  let s = String(name);
+  if (!s) return s;
+  s = s.replace(/[^\p{L}\p{N}._]/gu, '.');
+  if (!/^[\p{L}.]/u.test(s) || /^\.[0-9]/.test(s)) s = 'X' + s;
+  if (R_RESERVED.has(s)) s += '.';
+  return s;
+}
 function rName(name) {
-  const n = String(name);
-  if (/^[a-zA-Z.][a-zA-Z0-9._]*$/.test(n) && !R_RESERVED.has(n)) return n;
-  return '`' + n.replace(/`/g, '\\`') + '`';
+  return brmsSafeName(name);
 }
 function rFormulaTerm(term) {
   if (term.includes(':')) return term.split(':').map(rFormulaTerm).join(':');
@@ -3235,8 +3253,22 @@ function brmsCode(cfg) {
     if (sv.length === 0) return '';
     return sv.map(k => pNames[k] || `x${k+1}`).map(rFormulaTerm).join(' + ');
   })();
-  const lmmPart = cfg.lmm ? (slopeTerms ? ` + (1 + ${slopeTerms} | group)` : ` + (1 | group)`) : '';
+  const grpRaw = importedGroupVar || 'group';   // Gruppierungsvariable aus dem Builder (sonst Platzhalter "group")
+  const grpName = rName(grpRaw);
+  const lmmPart = cfg.lmm ? (slopeTerms ? ` + (1 + ${slopeTerms} | ${grpName})` : ` + (1 | ${grpName})`) : '';
 
+  // Spalten, deren Name für brms bereinigt werden muss → names(your_data)[...] <- ...
+  const rawNames = new Set();
+  const addRaw = n => { if (n) rawNames.add(String(n)); };
+  pNames.forEach(addRaw); interNames.forEach(t => String(t).split(':').forEach(addRaw));
+  if (cfg.lmm) addRaw(grpRaw);
+  if (MODEL==='beta_binomial'||MODEL==='binomial') addRaw((document.getElementById('trials-var')?.value||'trials').trim()||'trials');
+  const rqq = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  const renameLines = [...rawNames].filter(n => brmsSafeName(n) !== n)
+    .map(n => `names(your_data)[names(your_data) == ${rqq(n)}] <- ${rqq(brmsSafeName(n))}`);
+  const renameBlock = renameLines.length
+    ? `<span class="cm">${'# ⚠ brms requires valid R variable names (letters, digits, . and _; no spaces or special characters,'.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>\n<span class="cm">${'#   not starting with a digit). The columns of your data are therefore renamed accordingly:'.replace(/&/g,'&amp;').replace(/</g,'&lt;')}</span>\n${renameLines.map(l => l.replace(/&/g,'&amp;').replace(/</g,'&lt;')).join('\n')}\n\n`
+    : '';
   // Build formula — always use bf()
   let formulaRHS;
   // "Active" = the toggle is on — NOT conditional on having an active predictor. An
@@ -3257,7 +3289,8 @@ function brmsCode(cfg) {
     ? (xTerms || '1')
     : (xTerms ? `0 + Intercept + ${xTerms}` : `0 + Intercept`);
   if (distSigActive || distNuActive || anyDistAuxActive) {
-    let bfLines = `  Y ~ ${intercPart}${interTermsStr}${lmmPart}`;
+    const trialsD = (MODEL==='beta_binomial'||MODEL==='binomial') ? ` | trials(${rName((document.getElementById('trials-var')?.value||'trials').trim()||'trials')})` : '';
+    let bfLines = `  Y${trialsD} ~ ${intercPart}${interTermsStr}${lmmPart}`;
     // Same '0 + Intercept' parameterization as mu (not brms's implicit-intercept default)
     // — for the same reason: brms centers predictors internally for an implicit
     // intercept, so a naive 'sigma ~ x1' prior on class=Intercept would apply to the
@@ -3345,7 +3378,7 @@ function brmsCode(cfg) {
     const nuf = cfg.nuFam||'gamma';
     let nuStr;
     if (nuf==='exponential') nuStr = `exponential(${(cfg.nuP1||1).toFixed(2)})`;
-    else if (nuf==='fixed')  nuStr = `// ν fixed = ${(cfg.nuFixed||5).toFixed(1)} — in brms: set_prior("", class = nu); fix ν via stanvars`;
+    else if (nuf==='fixed')  nuStr = `constant(${(cfg.nuFixed||5).toFixed(1)})`;   // brms: konstanter Prior fixiert ν
     else                     nuStr = `gamma(${(cfg.nuP1||2).toFixed(2)}, ${(cfg.nuP2||0.1).toFixed(2)})`;
     priorLines.push(`  <span class="str">prior(${nuStr}, class = nu)</span>`);
   }
@@ -3357,17 +3390,17 @@ function brmsCode(cfg) {
     priorLines.push(`  <span class="str">prior(normal(${dsmu.toFixed(1)}, ${dssig.toFixed(1)}), class = b, coef = "Intercept", dpar = sigma)</span>`);
     (cfg.distSigBetas||[]).forEach((b,i)=>{
       const pn = pNames[b.predIdx] || `x${b.predIdx+1}`;
-      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = sigma, coef = "${pn}")</span>`);
+      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = sigma, coef = "${brmsCoefName(pn)}")</span>`);
     });
   }
 
   // Distributional ν priors (Student-t only)
   if (distNuActive) {
-    const dnmu = cfg.distNuIntMu||1.6, dnsig = cfg.distNuIntSig||0.5;
+    const dnmu = cfg.distNuIntMu??1.6, dnsig = cfg.distNuIntSig||0.5;
     priorLines.push(`  <span class="str">prior(normal(${dnmu.toFixed(1)}, ${dnsig.toFixed(1)}), class = b, coef = "Intercept", dpar = nu)</span>`);
     (cfg.distNuBetas||[]).forEach((b,i)=>{
       const pn = pNames[b.predIdx] || `x${b.predIdx+1}`;
-      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = nu, coef = "${pn}")</span>`);
+      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = nu, coef = "${brmsCoefName(pn)}")</span>`);
     });
   }
 
@@ -3379,7 +3412,7 @@ function brmsCode(cfg) {
     priorLines.push(`  <span class="str">prior(normal(${(ia.mu||0).toFixed(1)}, ${(ia.sig||1).toFixed(1)}), class = b, coef = "Intercept", dpar = ${key})</span>`);
     (cfg.distAuxBetas[key]||[]).forEach(b=>{
       const pn = pNames[b.predIdx] || `x${b.predIdx+1}`;
-      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = ${key}, coef = "${pn}")</span>`);
+      priorLines.push(`  <span class="str">prior(normal(${(b.mu||0).toFixed(1)}, ${(b.sig||0.5).toFixed(1)}), class = b, dpar = ${key}, coef = "${brmsCoefName(pn)}")</span>`);
     });
   });
 
@@ -3442,7 +3475,7 @@ function brmsCode(cfg) {
 <span class="cm">#   Z-standardize: x_z  &lt;- scale(x, center = TRUE, scale = TRUE)    # (x - mean(x)) / sd(x)</span>
 <span class="cm"># → Intercept = E[y] at average predictor; coefficient per SD (z-std.) or unit (centered)</span>
 
-<span class="nm">model_formula</span> <span class="kw">&lt;-</span> <span class="nm">${formulaRHS.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>
+${renameBlock}<span class="nm">model_formula</span> <span class="kw">&lt;-</span> <span class="nm">${formulaRHS.replace(/</g,'&lt;').replace(/>/g,'&gt;')}</span>
 
 <span class="nm">priors</span> <span class="kw">&lt;-</span> <span class="fn">c</span>(
 ${priorLines.join(',\n')}
@@ -5432,7 +5465,7 @@ window.exportToBuilder = function() {
     distPriors.push({
       param: 'nu',
       preds: activeDnb.map(b => cfg.preds[b.predIdx]?.name || `x${b.predIdx+1}`),
-      intParsed:  { fam:'normal', mu: cfg.distNuIntMu||1, sig: cfg.distNuIntSig||1, nu:3 },
+      intParsed:  { fam:'normal', mu: cfg.distNuIntMu??1, sig: cfg.distNuIntSig||1, nu:3 },
       betaParsed: activeDnb.map(b => ({ fam:'normal', mu:b.mu||0, sig:b.sig||0.5, nu:3 }))
     });
   }
@@ -5489,8 +5522,8 @@ window.exportToBuilder = function() {
     lmm:        cfg.lmm,
     groupVar:   importedGroupVar || 'group',
     reStruct:   cfg.reStruct === 'slope' ? 'slope' : 'intercept',
-    reInt:      { fam: cfg.reIntFam, p1: cfg.reIntP1 },
-    reSlp:      { fam: cfg.reSlpFam, p1: cfg.reSlpP1 },
+    reInt:      { fam: cfg.reIntFam, p1: cfg.reIntP1, nu: cfg.reIntNu },
+    reSlp:      { fam: cfg.reSlpFam, p1: cfg.reSlpP1, nu: cfg.reSlpNu },
     lkjEta:     cfg.lkjEta,
     slopeVarIndices: cfg.slopeVars || []
   };
@@ -5665,7 +5698,7 @@ window.importFromBuilder = function() {
   }
 
   // Reconstruct base predictors with polynomial degrees from expanded predNames
-  const isPolyTerm = n => /^I\(\w+\^\d+\)$/.test(n);
+  const isPolyTerm = n => /^I\(.+\^\d+\)$/.test(n);
   const expandedNames = d.predNames || [];
   const expandedBetas = d.betas || [];
   // Group expanded terms by base predictor
@@ -5674,7 +5707,7 @@ window.importFromBuilder = function() {
     if (!isPolyTerm(name)) {
       groups.push({ baseName: name, degree: 1, baseBeta: expandedBetas[i]||null, polyBetas: [] });
     } else {
-      const m = name.match(/^I\((\w+)\^(\d+)\)$/);
+      const m = name.match(/^I\((.+)\^(\d+)\)$/);
       if (m && groups.length > 0) {
         const last = groups[groups.length-1];
         last.degree = Math.max(last.degree, parseInt(m[2]));
@@ -5745,6 +5778,15 @@ window.importFromBuilder = function() {
   };
   resetDistSig();
   resetDistNu();
+  // Ohne diesen Reset blieb ein distributionales phi/shape/ndt/alpha/zi/zoi/coi aus einem frueheren Import aktiv,
+  // obwohl das neu importierte Modell keines hat (stale state; im Round-Trip-Test sichtbar).
+  ['shape','phi','ndt','alpha','zi','zoi','coi'].forEach(key => {
+    const domKey = domKeyFor(key);
+    const ck = document.getElementById(`dist-${domKey}-ck`); if (ck) ck.checked = false;
+    const stdUi = document.getElementById(`${domKey}-standard-ui`); if (stdUi) stdUi.style.display = '';
+    const distUi = document.getElementById(`dist-${domKey}-ui`); if (distUi) distUi.style.display = 'none';
+    (distAuxBetas[key] || []).forEach(b => { b.active = false; });
+  });
 
   // Distributional sigma — restore only the predictors the builder sent
   if (d.distPriors && d.distPriors.length > 0) {
@@ -5755,10 +5797,11 @@ window.importFromBuilder = function() {
       document.getElementById('sig-standard-ui').style.display = 'none';
       document.getElementById('dist-sig-ui').style.display = '';
       if (dp.intParsed) {
-        setSlider('ds-mu',  dp.intParsed.mu  || 0, 'd-dsmu', 1);
-        setSlider('ds-sig', dp.intParsed.sig || 1, 'd-dssig', 1);
+        setSlider('ds-mu',  dp.intParsed.mu  ?? 0, 'd-dsmu', 1);
+        setSlider('ds-sig', dp.intParsed.sig ?? 1, 'd-dssig', 1);
       }
       const activePredNames = dp.preds || [];
+      predictors.forEach((p, i) => { if (!distSigBetas[i]) distSigBetas[i] = { id: i, predIdx: i, active: false, mu: 0, sig: 0.5, xMin: -3, xMax: 3 }; });
       distSigBetas.forEach((b, i) => {
         const pname = predictors[i]?.name || `x${i+1}`;
         b.active = activePredNames.includes(pname);
@@ -5780,10 +5823,11 @@ window.importFromBuilder = function() {
       document.getElementById('nu-standard-ui').style.display = 'none';
       document.getElementById('dist-nu-ui').style.display = '';
       if (dnp.intParsed) {
-        setSlider('dn-mu',  dnp.intParsed.mu  || 1, 'd-dnmu', 1);
-        setSlider('dn-sig', dnp.intParsed.sig || 1, 'd-dnsig', 1);
+        setSlider('dn-mu',  dnp.intParsed.mu  ?? 1, 'd-dnmu', 1);
+        setSlider('dn-sig', dnp.intParsed.sig ?? 1, 'd-dnsig', 1);
       }
       const activeNuNames = dnp.preds || [];
+      predictors.forEach((p, i) => { if (!distNuBetas[i]) distNuBetas[i] = { id: i, predIdx: i, active: false, mu: 0, sig: 0.5 }; });   // sonst bleibt die Schleife unten bei leerem Array wirkungslos
       distNuBetas.forEach((b, i) => {
         const pname = predictors[i]?.name || `x${i+1}`;
         b.active = activeNuNames.includes(pname);

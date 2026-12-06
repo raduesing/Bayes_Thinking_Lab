@@ -816,8 +816,23 @@ function escHtml(s) {
 // the parentheses and turning "^" into "E" (confirmed against brms::default_prior():
 // "I(x1^2)" -> "Ix1E2"). Prior coef="..." strings must use this sanitized form, not
 // the raw formula term, or brms rejects the prior as matching no model parameter.
+// brms akzeptiert nur syntaktisch gültige R-Namen (sonst Fehler "variable names are invalid"; Backticks helfen nicht — brms
+// parst Formeln intern neu und verliert sie, z. B. in trials(`n trials`)). Deshalb werden Namen wie make.names() bereinigt
+// (ungültige Zeichen → ".", Ziffer/Unterstrich am Anfang → Präfix "X", reserviertes Wort → angehängter Punkt) und im Code
+// per names(my_data)[...] <- ... umbenannt. Verifiziert gegen brms::make_stancode() und make.names() (tests/brms_builder).
+function brmsSafeName(name) {
+  let s = String(name);
+  if (!s) return s;
+  s = s.replace(/[^\p{L}\p{N}._]/gu, '.');
+  if (!/^[\p{L}.]/u.test(s) || /^\.[0-9]/.test(s)) s = 'X' + s;
+  if (R_RESERVED.has(s)) s += '.';
+  return s;
+}
 function brmsCoefName(term) {
-  return term.replace(/[()]/g, '').replace(/\^/g, 'E');
+  if (term.includes(':')) return term.split(':').map(brmsCoefName).join(':');
+  const m = term.match(/^I\((.+)\^(\d+)\)$/);
+  if (m) return 'I' + brmsSafeName(m[1]) + 'E' + m[2];
+  return brmsSafeName(term).replace(/[()]/g, '').replace(/\^/g, 'E');
 }
 
 // User-typed outcome/predictor/group names are pasted into the generated R formula as BARE
@@ -830,9 +845,7 @@ function brmsCoefName(term) {
 const R_RESERVED = new Set(['if','else','repeat','while','function','for','in','next','break',
   'TRUE','FALSE','NULL','Inf','NaN','NA','NA_integer_','NA_real_','NA_character_','NA_complex_']);
 function rName(name) {
-  const n = String(name);
-  if (/^[a-zA-Z.][a-zA-Z0-9._]*$/.test(n) && !R_RESERVED.has(n)) return n;
-  return '`' + n.replace(/`/g, '\\`') + '`';
+  return brmsSafeName(name);   // gültiger R-Name (kein Backtick nötig); die Umbenennung der Datenspalten steht im erzeugten Code
 }
 // Same, but for a full formula TERM — handles "I(x1^2)" polynomial terms (escape the inner
 // name, not the whole "I(...)" wrapper) and "x1:x2" interaction terms (escape each side of
@@ -857,7 +870,7 @@ function expandPreds(names, degrees) {
 
 // Convert R polynomial term to LaTeX: 'I(x1^2)' → {betaSub:'x1^{2}', term:'x1_i^{2}'}
 function predToLatex(p) {
-  const m = p.match(/^I\((\w+)\^(\d+)\)$/);
+  const m = p.match(/^I\((.+)\^(\d+)\)$/);
   if (m) return { betaSub: `${m[1]}^{${m[2]}}`, term: `${m[1]}_i^{${m[2]}}` };
   return { betaSub: p, term: `${p}_i` };
 }
@@ -1165,6 +1178,21 @@ function buildRCode(preds, inters, activeD, hasRE, g, reType, slopeVars, priorRo
     ? (predTerms || '1')
     : (predTerms ? '0 + Intercept + ' + predTerms : '0 + Intercept');
   const gR = rName(g);
+  // Spalten, deren Name für brms bereinigt werden muss → names(my_data)[...] <- ...
+  const rawNames = new Set();
+  const addRaw = n => { if (n) rawNames.add(String(n)); };
+  addRaw(document.getElementById('outcome').value || 'Y');
+  preds.forEach(addRaw); inters.forEach(t => String(t).split(':').forEach(addRaw));
+  if (hasRE && g) addRaw(g);
+  if (hasRE && reType === 'slope') slopeVars.forEach(addRaw);
+  activeD.forEach(d => d.preds.forEach(addRaw));
+  if (f === 'beta_binomial' || f === 'binomial') addRaw((document.getElementById('trials-var')?.value || 'trials').trim() || 'trials');
+  const rq = s => '"' + String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
+  const renameLines = [...rawNames].filter(n => brmsSafeName(n) !== n)
+    .map(n => `names(my_data)[names(my_data) == ${rq(n)}] <- ${rq(brmsSafeName(n))}`);
+  const renameBlock = renameLines.length
+    ? `<span class="cm">${escHtml('# ⚠ brms verlangt gültige R-Variablennamen (Buchstaben, Ziffern, . und _; kein Leerzeichen, kein Sonderzeichen,')}</span>\n<span class="cm">${escHtml('#   nicht mit Ziffer beginnend). Die Spalten deiner Daten werden daher entsprechend umbenannt (der Builder zeigt weiter deine Namen):')}</span>\n${renameLines.map(l => escHtml(l)).join('\n')}\n\n`
+    : '';
   let reC = '';
   if (hasRE && g) {
     if (reType === 'slope' && slopeVars.length > 0) {
@@ -1194,7 +1222,7 @@ function buildRCode(preds, inters, activeD, hasRE, g, reType, slopeVars, priorRo
     // group=: required by brms on sd(...) priors once a coef is given (e.g. sd(Intercept)) —
     // without it the prior matches no model parameter. cor(...) works without it, so only
     // emit this for rows that actually carry a group (currently just the sd rows).
-    const group = r.group ? `, group = "${r.group}"` : '';
+    const group = r.group ? `, group = "${brmsSafeName(r.group)}"` : '';
     const dpar  = r.dpar ? `, dpar = "${r.dpar}"` : '';
     return `  <span class="str">prior(${escHtml(gPrior(r.id, r.cls, r.defOverride))}, ${cls}${coef}${group}${dpar})</span>`;
   });
@@ -1228,7 +1256,7 @@ function buildRCode(preds, inters, activeD, hasRE, g, reType, slopeVars, priorRo
 <span class="cm">#   Z-Standardisieren: x_z  &lt;- scale(x, center = TRUE, scale = TRUE)    # (x - mean(x)) / sd(x)</span>
 <span class="cm"># → Intercept = E[y] bei durchschnittlichem Prädiktor; Koeffizient pro SD (z-std.) oder Einheit (zentriert)</span>
 
-<span class="nm">model_formula</span> <span class="kw">&lt;-</span> ${formCode.replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+${renameBlock}<span class="nm">model_formula</span> <span class="kw">&lt;-</span> ${formCode.replace(/</g,'&lt;').replace(/>/g,'&gt;')}
 ${f === 'categorical' ? `
 <span class="cm"># Kategorisch (nominal): kein Intercept-/β-Prior generiert, auch keine Random-Effects-Priors.</span>
 <span class="cm">#   Warum: brms schätzt bei categorical() pro Nicht-Referenzkategorie einen eigenen</span>
@@ -1985,14 +2013,14 @@ function importFromPPC() {
   // Polynomial terms like I(x1^2) are collapsed back to base predictor x1 with degree 2
   if (d.degrees && d.degrees.length > 0) {
     // Builder sent degrees explicitly — use them directly
-    const baseNames = (d.predNames || []).filter(n => !n.match(/^I\(\w+\^\d+\)$/));
+    const baseNames = (d.predNames || []).filter(n => !n.match(/^I\(.+\^\d+\)$/));
     predictorNames   = baseNames.length > 0 ? baseNames : ['x1'];
     predictorDegrees = d.degrees.slice();
-  } else if (d.predNames && d.predNames.some(n => n.match(/^I\(\w+\^\d+\)$/))) {
+  } else if (d.predNames && d.predNames.some(n => n.match(/^I\(.+\^\d+\)$/))) {
     // Detect polynomial terms from names
     const baseNames = []; const baseDegrees = [];
     (d.predNames || []).forEach(name => {
-      const m = name.match(/^I\((\w+)\^(\d+)\)$/);
+      const m = name.match(/^I\((.+)\^(\d+)\)$/);
       if (m) {
         const idx = baseNames.indexOf(m[1]);
         if (idx >= 0) baseDegrees[idx] = Math.max(baseDegrees[idx], parseInt(m[2]));
