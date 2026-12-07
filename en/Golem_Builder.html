@@ -513,6 +513,9 @@ canvas {
   width: 80px;
 }
 .dist-select { width: 110px; }
+.coef-table tr.mod-row td { background: var(--bg2); }
+.mod-rm { border: none; background: none; color: var(--text-dim, inherit); cursor: pointer; font-size: .8rem; padding: .1rem .35rem; border-radius: 4px; }
+.mod-rm:hover { color: var(--danger, #c00); background: var(--bg3, rgba(0,0,0,.06)); }
 .coef-input:focus, .dist-select:focus, .mean-input:focus, .sd-input:focus {
   outline: none; border-color: var(--a2);
 }
@@ -1071,7 +1074,7 @@ canvas {
     <div id="edgeCoefSection">
       <div class="section-title">Edge Weights (<span style="text-transform:none">β</span>)</div>
       <table class="coef-table">
-        <thead><tr><th>From</th><th>→ To</th><th><span style="text-transform:none">β</span></th><th>×W (Moderator)</th><th><span style="text-transform:none">β_int</span></th></tr></thead>
+        <thead><tr><th>From</th><th>→ To</th><th><span style="text-transform:none">β / β_int</span></th><th>×W (Moderator)</th></tr></thead>
         <tbody id="edgeCoefBody"></tbody>
       </table>
     </div>
@@ -2753,24 +2756,14 @@ function commitRenameNode(nodeId, rawName) {
     return;
   }
   const oldName = node.name;
-  // Each edge's moderator <select> is referenced by the target node's NAME (not its id) —
-  // remember which edges are affected before renaming, then repair their selection afterward.
-  const modEdgesToFix = state.edges
-    .filter(e => getEdgeModerator(e.id) === oldName)
-    .map(e => e.id);
   node.name = newName;
+  // Moderator-Zeilen verweisen über den Namen auf den Knoten: vor dem Neuaufbau der Tabelle mit umbenennen
+  document.querySelectorAll('[data-edge-int]').forEach(inp => { if (inp.dataset.mod === oldName) inp.dataset.mod = newName; });
   renderSidebar();
   drawCanvas();
   runAnalysis();
   updatePartB();
   updateOverlay();
-  modEdgesToFix.forEach(edgeId => {
-    const modSel = document.querySelector(`[data-edge-mod="${edgeId}"]`);
-    if (modSel) {
-      modSel.value = newName;
-      toggleIntInput(modSel, edgeId);
-    }
-  });
   showToast(`Renamed "${oldName}" to "${newName}".`);
 }
 
@@ -3429,11 +3422,11 @@ function computeStdCovariances() {
     const intTerms = parents.flatMap(pid => {
       const edge = state.edges.find(e => e.from === pid && e.to === nodeId);
       if (!edge) return [];
-      const modName = getEdgeModerator(edge.id);
-      const bint = getEdgeIntCoef(edge.id);
-      if (!modName || bint === 0) return [];
-      const wNode = state.nodes.find(n => n.name === modName);
-      return wNode ? [{ pid, wid: wNode.id, bint }] : [];
+      return getEdgeMods(edge.id).flatMap(({ mod: modName, bint }) => {
+        if (!modName || bint === 0) return [];
+        const wNode = state.nodes.find(n => n.name === modName);
+        return wNode ? [{ pid, wid: wNode.id, bint }] : [];
+      });
     });
 
     // Both pi and pj are ancestors of nodeId, so — by the topological-order invariant above —
@@ -3595,14 +3588,11 @@ function getEdgeCoef(edgeId) {
   return Number.isFinite(v) ? v : 0.5;   // 0 ist ein gültiger Koeffizient (Nulleffekt); nur ein leeres/ungültiges Feld nutzt den Standard 0.5
 }
 
-function getEdgeModerator(edgeId) {
-  const sel = document.querySelector(`[data-edge-mod="${edgeId}"]`);
-  return sel ? sel.value : '';
-}
-
-function getEdgeIntCoef(edgeId) {
-  const inp = document.querySelector(`[data-edge-int="${edgeId}"]`);
-  return inp ? (parseFloat(inp.value) || 0) : 0;
+// Moderator rows: each interaction (edge × moderator W) gets its own row directly below the edge's main effect.
+function getEdgeMods(edgeId) {
+  return [...document.querySelectorAll(`[data-edge-int="${edgeId}"]`)]
+    .map(inp => ({ mod: inp.dataset.mod || '', bint: parseFloat(inp.value) || 0 }))
+    .filter(m => m.mod);
 }
 
 function getRootDist(nodeId) {
@@ -3616,16 +3606,22 @@ function getRootDist(nodeId) {
   };
 }
 
-function updateEdgeCoefTable() {
+function updateEdgeCoefTable(op) {
   const tbody = document.getElementById('edgeCoefBody');
   if (state.edges.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="5" class="empty-note" style="padding:.4rem .5rem;">No edges defined yet.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="4" class="empty-note" style="padding:.4rem .5rem;">No edges defined yet.</td></tr>';
     return;
   }
-  const existing = {}, existingMod = {}, existingInt = {};
+  const existing = {}, existingMods = {};
   tbody.querySelectorAll('[data-edge-coef]').forEach(inp => { existing[inp.dataset.edgeCoef] = inp.value; });
-  tbody.querySelectorAll('[data-edge-mod]').forEach(sel => { existingMod[sel.dataset.edgeMod] = sel.value; });
-  tbody.querySelectorAll('[data-edge-int]').forEach(inp => { existingInt[inp.dataset.edgeInt] = inp.value; });
+  tbody.querySelectorAll('[data-edge-int]').forEach(inp => {
+    (existingMods[inp.dataset.edgeInt] = existingMods[inp.dataset.edgeInt] || []).push({ mod: inp.dataset.mod, int: inp.value });
+  });
+  if (op && op.add) {
+    const list = (existingMods[op.add.edgeId] = existingMods[op.add.edgeId] || []);
+    if (!list.some(m => m.mod === op.add.mod)) list.push({ mod: op.add.mod, int: op.add.int });
+  }
+  if (op && op.remove) existingMods[op.remove.edgeId] = (existingMods[op.remove.edgeId] || []).filter(m => m.mod !== op.remove.mod);
 
   const observableNodes = state.nodes.filter(n => !n.latent);
 
@@ -3634,32 +3630,36 @@ function updateEdgeCoefTable() {
     // Nachfahren des Zielknotens sind als Moderator ausgeschlossen (zirkuläre Datengenerierung)
     const toDesc = new Set(getDescendants(e.to));
     const allowedMods = observableNodes.filter(n => n.id !== e.from && n.id !== e.to && !toDesc.has(n.id));
-    let modVal = existingMod[e.id] !== undefined ? existingMod[e.id] : '';
-    if (modVal && !allowedMods.some(n => n.name === modVal)) modVal = '';
-    const intVal = existingInt[e.id] !== undefined ? existingInt[e.id] : '0.3';
-    const intDis = !modVal ? ' disabled style="opacity:.35;cursor:not-allowed"' : '';
-    const modOpts = allowedMods
-      .map(n => `<option value="${escHtml(n.name)}"${modVal===n.name?' selected':''}>${escHtml(n.name)}</option>`)
-      .join('');
+    const mods = (existingMods[e.id] || []).filter(m => allowedMods.some(n => n.name === m.mod));
+    const free = allowedMods.filter(n => !mods.some(m => m.mod === n.name));
+    const fromN = escHtml(getNodeName(e.from)), toN = escHtml(getNodeName(e.to));
+    const modOpts = free.map(n => `<option value="${escHtml(n.name)}">${escHtml(n.name)}</option>`).join('');
+    const addSel = free.length
+      ? `<select class="dist-select" data-edge-mod="${e.id}" style="min-width:8rem" onchange="addEdgeMod('${e.id}', this.value)" title="Add a moderator W: creates an extra row for the interaction %s × W"><option value="">+ Moderator …</option>${modOpts}</select>`.replace('%s', fromN)
+      : '<span style="opacity:.4">—</span>';
+    const mainTitle = mods.length ? ` title="Main effect: effect of %s on %s when all moderators are 0"`.replace('%s', fromN).replace('%s', toN) : '';
+    const modRows = mods.map(m => `<tr class="mod-row">
+      <td style="padding-left:1.1rem">↳ ${fromN} × ${escHtml(m.mod)}</td>
+      <td>→ ${toN}</td>
+      <td><input type="number" class="coef-input" data-edge-int="${e.id}" data-mod="${escHtml(m.mod)}" value="${escHtml(String(m.int))}" step="0.1" title="Interaction coefficient β_int for %s × %s"></td>
+      <td><button type="button" class="mod-rm" data-mod="${escHtml(m.mod)}" onclick="removeEdgeMod('${e.id}', this.dataset.mod)" title="Remove interaction">✕</button></td>
+    </tr>`.replace('%s', fromN).replace('%s', escHtml(m.mod))).join('');
     return `<tr>
-      <td>${escHtml(getNodeName(e.from))}</td>
-      <td>→ ${escHtml(getNodeName(e.to))}</td>
-      <td><input type="number" class="coef-input" data-edge-coef="${e.id}" value="${val}" step="0.1" oninput="if(STD_MODE)applyStdMode()"></td>
-      <td><select class="dist-select" data-edge-mod="${e.id}" style="min-width:4rem" onchange="toggleIntInput(this,'${e.id}')">
-        <option value="">—</option>${modOpts}
-      </select></td>
-      <td><input type="number" class="coef-input" data-edge-int="${e.id}" value="${intVal}" step="0.1"${intDis} title="Interaction coefficient β_int for ${escHtml(getNodeName(e.from))} × W"></td>
-    </tr>`;
+      <td>${fromN}</td>
+      <td>→ ${toN}</td>
+      <td><input type="number" class="coef-input" data-edge-coef="${e.id}" value="${val}" step="0.1"${mainTitle} oninput="if(STD_MODE)applyStdMode()"></td>
+      <td>${addSel}</td>
+    </tr>` + modRows;
   }).join('');
 }
 
-function toggleIntInput(sel, edgeId) {
-  const intInp = document.querySelector(`[data-edge-int="${edgeId}"]`);
-  if (!intInp) return;
-  const hasMod = sel.value !== '';
-  intInp.disabled      = !hasMod;
-  intInp.style.opacity = hasMod ? '' : '.35';
-  intInp.style.cursor  = hasMod ? '' : 'not-allowed';
+function addEdgeMod(edgeId, modName, bint) {
+  if (!modName) return;
+  updateEdgeCoefTable({ add: { edgeId, mod: modName, int: (bint === undefined || bint === null || bint === '') ? '0.3' : String(bint) } });
+}
+
+function removeEdgeMod(edgeId, modName) {
+  updateEdgeCoefTable({ remove: { edgeId, mod: modName } });
 }
 
 function updateRootNodeTable() {
@@ -3998,9 +3998,10 @@ function buildNodeSimLines() {
   {
     const extraDeps = {};
     state.edges.forEach(e => {
-      const mod = getEdgeModerator(e.id);
-      const mn = mod && state.nodes.find(n => n.name === mod);
-      if (mn && getParents(mn.id).length > 0 && mn.id !== e.to) (extraDeps[e.to] = extraDeps[e.to] || new Set()).add(mn.id);
+      getEdgeMods(e.id).forEach(({ mod }) => {
+        const mn = mod && state.nodes.find(n => n.name === mod);
+        if (mn && getParents(mn.id).length > 0 && mn.id !== e.to) (extraDeps[e.to] = extraDeps[e.to] || new Set()).add(mn.id);
+      });
     });
     if (Object.keys(extraDeps).length) {
       const done = new Set(), res = [], pending = nonRoots.slice();
@@ -4049,9 +4050,7 @@ function buildNodeSimLines() {
         const intTerms = parents.flatMap(pid => {
           const edge = state.edges.find(e=>e.from===pid&&e.to===nd.id);
           if (!edge) return [];
-          const mod  = getEdgeModerator(edge.id);
-          const bint = getEdgeIntCoef(edge.id);
-          return (mod && bint !== 0) ? [`${bint} * ${getNodeName(pid)} * ${mod}`] : [];
+          return getEdgeMods(edge.id).flatMap(({ mod, bint }) => (mod && bint !== 0) ? [`${bint} * ${getNodeName(pid)} * ${mod}`] : []);
         });
         const allLinear = [...betaTerms, ...intTerms];
         const muTerms = alpha !== 0 ? [String(alpha), ...allLinear] : allLinear;
@@ -4060,9 +4059,9 @@ function buildNodeSimLines() {
           const edge = state.edges.find(e=>e.from===pid&&e.to===nd.id);
           const coef = edge ? getEdgeCoef(edge.id) : 0.5;
           commentParts.push(`beta(${getNodeName(pid)})=${coef}`);
-          const mod  = edge ? getEdgeModerator(edge.id) : '';
-          const bint = edge ? getEdgeIntCoef(edge.id) : 0;
-          if (mod && bint !== 0) commentParts.push(`beta_int(${getNodeName(pid)}×${mod})=${bint}`);
+          (edge ? getEdgeMods(edge.id) : []).forEach(({ mod, bint }) => {
+            if (mod && bint !== 0) commentParts.push(`beta_int(${getNodeName(pid)}×${mod})=${bint}`);
+          });
         });
         const muExpr = muTerms.join(' + ') || '0';
         if (dist === 'Bernoulli') {
@@ -4130,8 +4129,7 @@ function buildFormulaRHS(targetId) {
   const baseTerms = [xName, ...adjNames];
   const intPairs = targetId
     ? state.edges.filter(e => e.to === targetId && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
-        const mod = getEdgeModerator(e.id);
-        return mod ? [{ a: getNodeName(e.from), b: mod }] : [];
+        return getEdgeMods(e.id).map(({ mod }) => ({ a: getNodeName(e.from), b: mod }));
       })
     : [];
   if (intPairs.length === 0) return baseTerms.join(' + ');
@@ -4163,9 +4161,7 @@ function intTermsFor(nodeId) {
     const edge = state.edges.find(e => e.from === pid && e.to === nodeId);
     if (!edge) return [];
     if (state.nodes.find(n => n.id === pid)?.latent) return []; // latente Quelle steht nicht in dat → nicht im Modell
-    const modName = getEdgeModerator(edge.id);
-    const bint = getEdgeIntCoef(edge.id);
-    return (modName && bint !== 0) ? [`${getNodeName(pid)}:${modName}`] : [];
+    return getEdgeMods(edge.id).flatMap(({ mod, bint }) => bint !== 0 ? [`${getNodeName(pid)}:${mod}`] : []);
   });
 }
 
@@ -4378,8 +4374,7 @@ function interactionNoteLines(fitVar) {
   if (!X || !Y) return [];
   const xName = getNodeName(X);
   const involved = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).some(e => {
-    const mod = getEdgeModerator(e.id);
-    return mod && (e.from === X || mod === xName);
+    return getEdgeMods(e.id).some(({ mod }) => e.from === X || mod === xName);
   });
   if (!involved) return [];
   return [
@@ -5104,8 +5099,7 @@ function generatePowerCode() {
 
   // Moderator interaction on X's edge into Y (independent of which adjustment set is used):
   const yIntPairs = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
-    const mod = getEdgeModerator(e.id);
-    return mod ? [{ a: getNodeName(e.from), b: mod }] : [];
+    return getEdgeMods(e.id).map(({ mod }) => ({ a: getNodeName(e.from), b: mod }));
   });
   const xModerators = yIntPairs.filter(p => p.a === xName).map(p => p.b);
   const hasXInteraction = xModerators.length > 0;
@@ -5620,10 +5614,9 @@ function applyExampleParams(spec) {
     if (v !== undefined) setVal(`[data-edge-coef="${e.id}"]`, v);
   });
   // Moderatoren (Interaktion β_int · X · W) an Kanten: 'Von>Nach': [Moderator, β_int]
-  Object.entries(spec.mods || {}).forEach(([key, [mod, bint]]) => {
+  Object.entries(spec.mods || {}).forEach(([key, val]) => {
     const e = state.edges.find(e => getNodeName(e.from) + '>' + getNodeName(e.to) === key); if (!e) return;
-    const sel = document.querySelector(`[data-edge-mod="${e.id}"]`); if (!sel) return;
-    sel.value = mod; toggleIntInput(sel, e.id); setVal(`[data-edge-int="${e.id}"]`, bint);
+    (Array.isArray(val[0]) ? val : [val]).forEach(([mod, bint]) => addEdgeMod(e.id, mod, bint));
   });
   refreshImplCode();
 }
@@ -7302,8 +7295,7 @@ document.getElementById('btnOpenGComp').addEventListener('click', () => {
     : adjSetNames;
 
   const intPairsForExport = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
-    const mod = getEdgeModerator(e.id);
-    return mod ? [{ a: getName(e.from), b: mod }] : [];
+    return getEdgeMods(e.id).map(({ mod }) => ({ a: getName(e.from), b: mod }));
   });
   const baseFormulaVars = [exposureName, ...formulaVars];
   let exportRhsTerms = [...baseFormulaVars];
@@ -7821,8 +7813,7 @@ function exportDagJSON() {
     edges: state.edges.map(e => ({
       id: e.id, from: e.from, to: e.to,
       coef: getEdgeCoef(e.id),
-      moderator: getEdgeModerator(e.id),
-      intCoef: getEdgeIntCoef(e.id),
+      mods: getEdgeMods(e.id).map(({ mod, bint }) => ({ name: mod, int: bint })),
     })),
     exposure: state.exposure,
     outcome: state.outcome,
@@ -7964,13 +7955,8 @@ function importDagJSON(file) {
     (data.edges || []).forEach(e => {
       const coefInp = document.querySelector(`[data-edge-coef="${e.id}"]`);
       if (coefInp && e.coef !== undefined) coefInp.value = e.coef;
-      const modSel = document.querySelector(`[data-edge-mod="${e.id}"]`);
-      if (modSel && e.moderator) {
-        modSel.value = chk.nameMap[e.moderator] || e.moderator;
-        toggleIntInput(modSel, e.id);
-      }
-      const intInp = document.querySelector(`[data-edge-int="${e.id}"]`);
-      if (intInp && e.intCoef !== undefined) intInp.value = e.intCoef;
+      const savedMods = Array.isArray(e.mods) ? e.mods : (e.moderator ? [{ name: e.moderator, int: e.intCoef }] : []);
+      savedMods.forEach(m => addEdgeMod(e.id, chk.nameMap[m.name] || m.name, m.int));
     });
 
     Object.entries(data.rootParams || {}).forEach(([nodeId, p]) => {
@@ -8093,12 +8079,12 @@ const GB_HELP_HTML = `
     <li>Bernoulli/Poisson <em>root</em> nodes keep their own distribution (not forced to 0/1) — their exact variance (p·(1−p) or λ) is still used correctly when computing their children's values.</li>
   </ul>
   <div class="gb-hp-sub">Moderators (effect heterogeneity)</div>
-  A DAG cannot represent moderation — edges are always fixed in a DAG. In the Golem Builder you can define a <strong>moderator W</strong> per edge (column ×W in the coefficient table): select any other node as W and enter β_int. The simulated effect of X on Y then depends on the value of W:
+  A DAG cannot represent moderation — edges are always fixed in a DAG. In the Golem Builder you can define a <strong>moderator W</strong> per edge (dropdown "+ Moderator …" in the coefficient table): select any other node as W. A separate row "↳ X × W" appears below, where you enter β_int; the row above (β) stays the main effect of X, i.e. its effect at W = 0. The simulated effect of X on Y then depends on the value of W:
   <pre style="background:var(--bg2);border-radius:6px;padding:8px 12px;font-size:0.78rem;overflow-x:auto;margin:6px 0">Y &lt;- rnorm(n, alpha + <span style="color:var(--a2)">β * X</span> + <span style="color:var(--a4)">β_int * X * W</span> + …, sigma)</pre>
   <strong>Example — therapy study:</strong> DAG with X = therapy → Y = symptom reduction, W = severity (observed covariate with its own edge W → Y). β = 0.3 (main effect), β_int = 0.5 (interaction): patients with higher severity benefit more from therapy.
   <ul>
     <li>W must have its own edge W → Y — otherwise a warning appears in the generated code</li>
-    <li>Multiple edges can have moderators simultaneously (different W per edge is allowed)</li>
+    <li>Multiple edges can have moderators simultaneously, and one edge can have several moderators (one row per moderator, removable with ✕)</li>
     <li>In the brms export <code>X * W</code> is written automatically instead of <code>X + W</code> (R convention for interaction)</li>
     <li>W appears in the GComp Builder as an interaction term in the suggested formula</li>
   </ul>

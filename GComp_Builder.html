@@ -1290,9 +1290,16 @@ function generateLive() {
     c += `${datR}$${expR} <- as.factor(${datR}$${expR})  # ''' + ('Mehrstufiger Faktor' if 'en/' not in p else 'Multi-level factor') + '''\n`;
     if (refLvl) c += `${datR}$${expR} <- relevel(${datR}$${expR}, ref = "${refLvl}")  # ''' + ('Referenzstufe' if 'en/' not in p else 'reference level') + '''\n`;
   }
+  const fromGolem = !!(ST.imp && ST.imp.exposureDist);   // Import aus dem Golem Builder: Typ wird beim Import gesetzt, binäre Exposition ist im Simulationscode schon ein Faktor
   if (isBinary && isFactor) {
-    c += `${datR}$${expR} <- as.factor(${datR}$${expR})  # Faktor-Kodierung — erforderlich für levels()-Aufrufe unten\n`;
-    c += `if (nlevels(${datR}$${expR}) != 2) stop("${expR} hat ", nlevels(${datR}$${expR}), " Stufen — der Kategoriell/Binär-Modus ist für genau 2 Stufen gedacht. Bei stetiger oder mehrstufiger Exposition im Tool 'Metrisch' wählen.")\n`;
+    if (fromGolem) {
+      c += `# ${exp} ist laut Golem Builder binär und im Simulationscode bereits als Faktor kodiert.\n`;
+    } else {
+      c += `${datR}$${expR} <- as.factor(${datR}$${expR})  # Faktor-Kodierung — erforderlich für levels()-Aufrufe unten\n`;
+      c += `if (nlevels(${datR}$${expR}) != 2)\n`;
+      c += `  stop("${expR} hat ", nlevels(${datR}$${expR}), " Stufen — der Binär-Modus braucht genau 2.\\n",\n`;
+      c += `       "Stetig: 'Metrisch' wählen; ab 3 Stufen: 'Mehrstufig (Faktor)'.")\n`;
+    }
   }
   if (mtype === 'brms') {
     c += `${modR} <- brm(\n  formula = ${fmlForFit},\n  data    = ${datR},\n  family  = ${familyStr},\n  chains  = 4, iter = 2000, warmup = 1000,\n  cores   = parallel::detectCores()\n)\n\n`;
