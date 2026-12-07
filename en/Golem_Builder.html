@@ -1146,7 +1146,7 @@ canvas {
 
     <div id="modelOptions" style="font-family:'DM Mono',monospace;font-size:.72rem;color:var(--ink2);margin:.2rem 0 .5rem;display:flex;gap:.7rem;align-items:center;flex-wrap:wrap">
       <span style="text-transform:uppercase;letter-spacing:.06em;opacity:.7">Model options</span>
-      <label title="Adds the interactions of the exposure with the confounders of the adjustment set to the brms/glmmTMB code and to the formula passed to the G-Comp Builder: Y ~ X * (C1 + C2). The effect is computed with avg_comparisons (g-computation). Useful when effect heterogeneity is possible (WeightIt vignette &quot;Estimating Effects After Weighting&quot;; Lin 2013). Does not apply to IV, front-door and mediation code. Automatically centers the metric variables involved (can be switched off)." style="cursor:pointer"><input type="checkbox" id="chkXC" onchange="toggleXC(this.checked)"> Interact exposure with confounders (X × C)</label>
+      <label title="Adds the interactions of the exposure with the confounders of the adjustment set to the brms/glmmTMB code and to the formula passed to the G-Comp Builder: Y ~ X * (C1 + C2). The effect is computed with avg_comparisons (g-computation). Useful when effect heterogeneity is possible (WeightIt vignette &quot;Estimating Effects After Weighting&quot;; Lin 2013; Imbens &amp; Rubin 2015). Does not apply to IV, front-door and mediation code. Automatically centers the metric variables involved (can be switched off)." style="cursor:pointer"><input type="checkbox" id="chkXC" onchange="toggleXC(this.checked)"> Interact exposure with confounders (X × C)</label>
       <span id="xcHint" style="color:var(--danger)"></span>
     </div>
 
@@ -3365,11 +3365,12 @@ function xcApplies() {
   return !(adj && adj.unblockableLatentPaths.length > 0);
 }
 // Confounder des Adjustierungssets (ohne Mediatoren), mit denen die Exposition interagiert, wenn die Option an ist
-function xConfNames() {
-  if (!XC_INTERACT || !state.exposure || !state.outcome || !xcApplies()) return [];
+function confNamesForXC() {
+  if (!state.exposure || !state.outcome || !xcApplies()) return [];
   const med = getMediators();
   return getAdjSetNames().filter(nm => { const n = state.nodes.find(q => q.name === nm); return n && !med.has(n.id); });
 }
+function xConfNames() { return XC_INTERACT ? confNamesForXC() : []; }
 function updateXCUI() {
   const c = document.getElementById('chkXC'), h = document.getElementById('xcHint');
   if (c) c.checked = XC_INTERACT;
@@ -4507,6 +4508,17 @@ function scaleNoteLines() {
 }
 
 // Wechselwirkung der Exposition mit einem Moderator: X-Koeffizient = Effekt bei Moderator = 0, nicht der Durchschnittseffekt
+// Hinweis auf Effektheterogenität im erzeugten Code, solange noch keine Interaktion im Modell steht, es aber Confounder gibt
+function heterogeneityHintLines() {
+  if (!xcApplies() || interactionNoteLines('fit').length || !confNamesForXC().length) return [];
+  return [
+    '',
+    '# Note: if the effect of X may be heterogeneous (i.e. it depends on the confounders), Y ~ X + C is not enough. The usual remedy is to interact X with the',
+    '# confounders (Y ~ X * (C1 + C2)) and to compute the effect by g-computation (avg_comparisons). In the tool: option "Interact exposure with confounders (X × C)".',
+    '# Sources: Greifer (WeightIt vignette "Estimating Effects After Weighting"); Lin (2013); Imbens & Rubin (2015).',
+  ];
+}
+
 function interactionNoteLines(fitVar) {
   const X = state.exposure, Y = state.outcome;
   if (!X || !Y) return [];
@@ -4520,6 +4532,7 @@ function interactionNoteLines(fitVar) {
     '# Interaction with the exposure: the variable involved is centered — so the coefficient of X is the effect at the mean of that variable',
     '# (in the linear model = average effect). Average effect in the sample (g-computation via marginal effects;',
     '# Arel-Bundock, package marginaleffects):',
+    '# Sources: Greifer (WeightIt vignette "Estimating Effects After Weighting"); Lin (2013); Imbens & Rubin (2015).',
     'library(marginaleffects)',
     `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
   ];
@@ -4529,6 +4542,7 @@ function interactionNoteLines(fitVar) {
     '# at moderator = 0 (or in the reference group) — NOT the average effect. It equals the average effect only if the moderator',
     '# is centered (mean 0). Average effect in the sample',
     '# (g-computation via marginal effects; Arel-Bundock, package marginaleffects):',
+    '# Sources: Greifer (WeightIt vignette "Estimating Effects After Weighting"); Lin (2013); Imbens & Rubin (2015).',
     'library(marginaleffects)',
     `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
   ];
@@ -4689,6 +4703,7 @@ function generateBrmsCode() {
     'summary(fit_brms)',
     ...scaleNoteLines(),
     ...interactionNoteLines('fit_brms'),
+    ...heterogeneityHintLines(),
   ].join('\n');
 }
 
@@ -4742,6 +4757,7 @@ function generateTMBCode() {
       'summary(fit_tmb)',
       ...scaleNoteLines(),
       ...interactionNoteLines('fit_tmb'),
+      ...heterogeneityHintLines(),
     ];
   }
 
@@ -6248,7 +6264,7 @@ const DAG_INFO = {
   "steps": [
    "Count the open paths: besides the direct path Net → Malaria, seven backdoor paths are open, all running through Income, Health or Temperature.",
    "The tool names the minimal set {Income, Health, Temperature}.",
-   "Household and Eligible only affect the net, Insecticide only affects malaria: they are not needed (Insecticide might improve precision). The effect is heterogeneous (net × health). Health has mean 0, so in the model with the interaction the main effect of the net is the ATE (−15). Net users have better health on average, so the ATT is stronger (−16.3) than the ATU (−13.9). If you leave out the interaction term, the estimate is slightly off (−15.2)."
+   "Household and Eligible only affect the net, Insecticide only affects malaria: they are not needed (Insecticide might improve precision). The effect is heterogeneous (net × health). Health has mean 0, so in the model with the interaction the main effect of the net is the ATE (−15). Net users have better health on average, so the ATT is stronger (−16.3) than the ATU (−13.9). If you leave out the interaction term, the estimate is slightly off (−15.2). In general: if the effect may be heterogeneous, include the interaction of the exposure with the confounders in the model. Here, the option “Interact exposure with confounders (X × C)” does that; “Center metric predictors” makes the main effect the ATE."
   ],
   "terms": [
    "confounder",

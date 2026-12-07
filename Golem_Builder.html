@@ -1145,7 +1145,7 @@ canvas {
 
     <div id="modelOptions" style="font-family:'DM Mono',monospace;font-size:.72rem;color:var(--ink2);margin:.2rem 0 .5rem;display:flex;gap:.7rem;align-items:center;flex-wrap:wrap">
       <span style="text-transform:uppercase;letter-spacing:.06em;opacity:.7">Modelloptionen</span>
-      <label title="Nimmt im brms-/glmmTMB-Code und in der an den G-Comp Builder übergebenen Formel die Interaktionen der Exposition mit den Confoundern des Adjustierungssets auf: Y ~ X * (C1 + C2). Der Effekt wird über avg_comparisons (g-Berechnung) berechnet. Sinnvoll, wenn Effektheterogenität möglich ist (WeightIt-Vignette „Estimating Effects After Weighting“; Lin 2013). Gilt nicht für IV-, Front-Door- und Mediationscode. Zentriert automatisch die beteiligten metrischen Variablen (abschaltbar)." style="cursor:pointer"><input type="checkbox" id="chkXC" onchange="toggleXC(this.checked)"> Exposition mit Confoundern interagieren (X × C)</label>
+      <label title="Nimmt im brms-/glmmTMB-Code und in der an den G-Comp Builder übergebenen Formel die Interaktionen der Exposition mit den Confoundern des Adjustierungssets auf: Y ~ X * (C1 + C2). Der Effekt wird über avg_comparisons (g-Berechnung) berechnet. Sinnvoll, wenn Effektheterogenität möglich ist (WeightIt-Vignette „Estimating Effects After Weighting“; Lin 2013; Imbens &amp; Rubin 2015). Gilt nicht für IV-, Front-Door- und Mediationscode. Zentriert automatisch die beteiligten metrischen Variablen (abschaltbar)." style="cursor:pointer"><input type="checkbox" id="chkXC" onchange="toggleXC(this.checked)"> Exposition mit Confoundern interagieren (X × C)</label>
       <span id="xcHint" style="color:var(--danger)"></span>
     </div>
 
@@ -3361,11 +3361,12 @@ function xcApplies() {
   return !(adj && adj.unblockableLatentPaths.length > 0);
 }
 // Confounder des Adjustierungssets (ohne Mediatoren), mit denen die Exposition interagiert, wenn die Option an ist
-function xConfNames() {
-  if (!XC_INTERACT || !state.exposure || !state.outcome || !xcApplies()) return [];
+function confNamesForXC() {
+  if (!state.exposure || !state.outcome || !xcApplies()) return [];
   const med = getMediators();
   return getAdjSetNames().filter(nm => { const n = state.nodes.find(q => q.name === nm); return n && !med.has(n.id); });
 }
+function xConfNames() { return XC_INTERACT ? confNamesForXC() : []; }
 function updateXCUI() {
   const c = document.getElementById('chkXC'), h = document.getElementById('xcHint');
   if (c) c.checked = XC_INTERACT;
@@ -4517,6 +4518,17 @@ function scaleNoteLines() {
 }
 
 // Wechselwirkung der Exposition mit einem Moderator: X-Koeffizient = Effekt bei Moderator = 0, nicht der Durchschnittseffekt
+// Hinweis auf Effektheterogenität im erzeugten Code, solange noch keine Interaktion im Modell steht, es aber Confounder gibt
+function heterogeneityHintLines() {
+  if (!xcApplies() || interactionNoteLines('fit').length || !confNamesForXC().length) return [];
+  return [
+    '',
+    '# Hinweis: Kann der Effekt von X heterogen sein (d. h. hängt er von den Confoundern ab), reicht Y ~ X + C nicht aus. Üblich ist dann, X mit den',
+    '# Confoundern zu interagieren (Y ~ X * (C1 + C2)) und den Effekt per g-Berechnung zu bilden (avg_comparisons). Im Tool: Option „Exposition mit Confoundern interagieren (X × C)“.',
+    '# Quellen: Greifer (WeightIt-Vignette „Estimating Effects After Weighting“); Lin (2013); Imbens & Rubin (2015).',
+  ];
+}
+
 function interactionNoteLines(fitVar) {
   const X = state.exposure, Y = state.outcome;
   if (!X || !Y) return [];
@@ -4530,6 +4542,7 @@ function interactionNoteLines(fitVar) {
     '# Interaktion mit der Exposition: Die beteiligte Variable ist zentriert — der Koeffizient von X ist daher der Effekt beim Mittelwert dieser Variable',
     '# (im linearen Modell = Durchschnittseffekt). Durchschnittlicher Effekt in der Stichprobe (g-Berechnung über marginale Effekte;',
     '# Arel-Bundock, Paket marginaleffects):',
+    '# Quellen: Greifer (WeightIt-Vignette „Estimating Effects After Weighting“); Lin (2013); Imbens & Rubin (2015).',
     'library(marginaleffects)',
     `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
   ];
@@ -4539,6 +4552,7 @@ function interactionNoteLines(fitVar) {
     '# der Effekt bei Moderator = 0 (bzw. in der Referenzgruppe) — NICHT der durchschnittliche Effekt. Er stimmt nur dann mit dem',
     '# Durchschnittseffekt überein, wenn der Moderator zentriert ist (Mittelwert 0). Durchschnittlicher Effekt in der Stichprobe',
     '# (g-Berechnung über marginale Effekte; Arel-Bundock, Paket marginaleffects):',
+    '# Quellen: Greifer (WeightIt-Vignette „Estimating Effects After Weighting“); Lin (2013); Imbens & Rubin (2015).',
     'library(marginaleffects)',
     `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
   ];
@@ -4699,6 +4713,7 @@ function generateBrmsCode() {
     'summary(fit_brms)',
     ...scaleNoteLines(),
     ...interactionNoteLines('fit_brms'),
+    ...heterogeneityHintLines(),
   ].join('\n');
 }
 
@@ -4752,6 +4767,7 @@ function generateTMBCode() {
       'summary(fit_tmb)',
       ...scaleNoteLines(),
       ...interactionNoteLines('fit_tmb'),
+      ...heterogeneityHintLines(),
     ];
   }
 
@@ -6258,7 +6274,7 @@ const DAG_INFO = {
   "steps": [
    "Zähle die offenen Pfade: Neben dem direkten Pfad Netz → Malaria sind sieben Hintertür-Pfade offen, alle laufen über Einkommen, Gesundheit oder Temperatur.",
    "Das Tool nennt das minimale Set {Einkommen, Gesundheit, Temperatur}.",
-   "Personen und Geeignet wirken nur auf das Netz, Insektizide nur auf Malaria: Sie werden nicht gebraucht (Insektizide könnten die Präzision verbessern). Der Effekt ist heterogen (Netz × Gesundheit). Gesundheit hat den Mittelwert 0, daher ist der Haupteffekt des Netzes im Modell mit Interaktion der ATE (−15). Wer ein Netz nutzt, hat im Schnitt bessere Gesundheit, deshalb ist der ATT stärker (−16,3) als der ATU (−13,9). Lässt man den Interaktionsterm weg, liegt der Schätzer etwas daneben (−15,2)."
+   "Personen und Geeignet wirken nur auf das Netz, Insektizide nur auf Malaria: Sie werden nicht gebraucht (Insektizide könnten die Präzision verbessern). Der Effekt ist heterogen (Netz × Gesundheit). Gesundheit hat den Mittelwert 0, daher ist der Haupteffekt des Netzes im Modell mit Interaktion der ATE (−15). Wer ein Netz nutzt, hat im Schnitt bessere Gesundheit, deshalb ist der ATT stärker (−16,3) als der ATU (−13,9). Lässt man den Interaktionsterm weg, liegt der Schätzer etwas daneben (−15,2). Allgemein gilt: Kann der Effekt heterogen sein, nimmt man die Interaktion der Exposition mit den Confoundern ins Modell auf. Dafür gibt es hier die Option „Exposition mit Confoundern interagieren (X × C)“; „Metrische Prädiktoren zentrieren“ macht den Haupteffekt zum ATE."
   ],
   "terms": [
    "confounder",
