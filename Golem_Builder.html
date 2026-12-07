@@ -1143,6 +1143,12 @@ canvas {
       Der wahre β steht im Simulationscode — vergleiche ihn mit dem Schätzer im gefitteten Modell!
     </div>
 
+    <div id="modelOptions" style="font-family:'DM Mono',monospace;font-size:.72rem;color:var(--ink2);margin:.2rem 0 .5rem;display:flex;gap:.7rem;align-items:center;flex-wrap:wrap">
+      <span style="text-transform:uppercase;letter-spacing:.06em;opacity:.7">Modelloptionen</span>
+      <label title="Nimmt im brms-/glmmTMB-Code und in der an den G-Comp Builder übergebenen Formel die Interaktionen der Exposition mit den Confoundern des Adjustierungssets auf: Y ~ X * (C1 + C2). Der Effekt wird über avg_comparisons (g-Berechnung) berechnet. Sinnvoll, wenn Effektheterogenität möglich ist (WeightIt-Vignette „Estimating Effects After Weighting“; Lin 2013). Gilt nicht für IV-, Front-Door- und Mediationscode. Zentriert automatisch die beteiligten metrischen Variablen (abschaltbar)." style="cursor:pointer"><input type="checkbox" id="chkXC" onchange="toggleXC(this.checked)"> Exposition mit Confoundern interagieren (X × C)</label>
+      <span id="xcHint" style="color:var(--danger)"></span>
+    </div>
+
     <div class="gen-btns">
       <button class="btn btn-primary" id="btnGenR">R Simulationscode generieren</button>
       <button class="btn" id="btnGenBrms" style="border-color:var(--ink2);color:var(--ink2);">brms Code generieren</button>
@@ -3344,6 +3350,30 @@ function buildPathString(path) {
 // ============================================================
 // STANDARDISIERUNGSMODUS
 // ============================================================
+// ---- Modelloption: Exposition × Confounder (Y ~ X * (C1 + C2)) — wirkt auf die Auswertungsformel, nicht auf die Simulation ----
+let XC_INTERACT = false;
+// Die Option wirkt nur im Standardmodell mit Adjustierungsset: nicht bei Mediatoren (Mediationscode) und nicht bei IV/Front Door
+function xcApplies() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return false;
+  if ([...getMediators()].some(id => id !== X && id !== Y)) return false;
+  const adj = findAdjustmentSets();
+  return !(adj && adj.unblockableLatentPaths.length > 0);
+}
+// Confounder des Adjustierungssets (ohne Mediatoren), mit denen die Exposition interagiert, wenn die Option an ist
+function xConfNames() {
+  if (!XC_INTERACT || !state.exposure || !state.outcome || !xcApplies()) return [];
+  const med = getMediators();
+  return getAdjSetNames().filter(nm => { const n = state.nodes.find(q => q.name === nm); return n && !med.has(n.id); });
+}
+function updateXCUI() {
+  const c = document.getElementById('chkXC'), h = document.getElementById('xcHint');
+  if (c) c.checked = XC_INTERACT;
+  if (h) h.textContent = (XC_INTERACT && state.exposure && state.outcome && !xcApplies()) ? 'Wirkt in diesem DAG nicht — dort wird Mediations-, IV- oder Front-Door-Code erzeugt.' : '';
+}
+function toggleXC(v) { XC_INTERACT = !!v; updateCenterUI(); refreshVisibleCode(); }
+function resetModelOptions() { XC_INTERACT = false; resetCenterState(); updateXCUI(); }
+
 // ---- Zentrieren metrischer Prädiktoren (Option beim R-Simulationscode) ----
 // CENTER_MANUAL: null = automatisch (an, sobald der DAG eine Moderation enthält); true/false = vom Nutzer gesetzt.
 // CENTER_OVR: je Knoten-ID true/false = Nutzerentscheidung, sonst gilt die Regel. Zentriert wird NACH der Simulation
@@ -3351,7 +3381,7 @@ function buildPathString(path) {
 let CENTER_MANUAL = null;
 const CENTER_OVR = {};
 
-function hasModeration() { return state.edges.some(e => getEdgeMods(e.id).length > 0); }
+function hasModeration() { return state.edges.some(e => getEdgeMods(e.id).length > 0) || xConfNames().length > 0; }
 function centerActive() { return CENTER_MANUAL !== null ? CENTER_MANUAL : hasModeration(); }
 function isNormalNode(id) { return getParents(id).length === 0 ? getRootDist(id).dist === 'Normal' : getNonRootDist(id) === 'Normal'; }
 // Mittelwert 0 per Konstruktion: Normal-Wurzel mit μ = 0, im Standardisierungsmodus alle Normalverteilungen
@@ -3373,6 +3403,8 @@ function interactionNodeIds() {
     s.add(e.from);
     mods.forEach(({ mod }) => { const n = state.nodes.find(q => q.name === mod); if (n) s.add(n.id); });
   });
+  const xc = xConfNames();
+  if (xc.length) { s.add(state.exposure); xc.forEach(nm => { const n = state.nodes.find(q => q.name === nm); if (n) s.add(n.id); }); }
   return s;
 }
 // Vorbelegung: gibt es eine Moderation, werden die an Interaktionen beteiligten Variablen zentriert (weitere optional);
@@ -3394,6 +3426,7 @@ function interactionPartnersCentered() {
   if (!X || !Y) return false;
   const xName = getNodeName(X), cen = centeredNodeNames();
   const ok = name => { const n = state.nodes.find(q => q.name === name); return !!n && (cen.has(name) || isAlreadyCentered(n.id)); };
+  if (!xConfNames().every(ok)) return false;
   return state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).every(e =>
     getEdgeMods(e.id).every(({ mod }) => {
       if (e.from === X) return ok(mod);
@@ -3402,6 +3435,7 @@ function interactionPartnersCentered() {
     }));
 }
 function updateCenterUI() {
+  updateXCUI();
   const btn = document.getElementById('btnCenter'), panel = document.getElementById('centerPanel');
   if (!btn || !panel) return;
   const on = centerActive();
@@ -3412,7 +3446,7 @@ function updateCenterUI() {
   panel.style.display = on ? '' : 'none';
   if (!on) return;
   const cands = centerCandidates(), cen = centeredNodeNames();
-  panel.innerHTML = (CENTER_MANUAL === null ? 'Automatisch aktiv, weil der DAG eine Moderation enthält. Vorbelegt sind die an Interaktionen beteiligten Variablen; weitere lassen sich zuschalten. Mit einem Klick auf die Schaltfläche abschaltbar.<br>' : '') + (cands.length
+  panel.innerHTML = (CENTER_MANUAL === null ? 'Automatisch aktiv, weil das Modell Interaktionen enthält (Moderation oder X × C). Vorbelegt sind die an Interaktionen beteiligten Variablen; weitere lassen sich zuschalten. Mit einem Klick auf die Schaltfläche abschaltbar.<br>' : '') + (cands.length
     ? 'Zentriert (Stichprobenmittel): ' + cands.map(c => `<label style="margin-right:.8rem;white-space:nowrap"><input type="checkbox"${cen.has(c.name) ? ' checked' : ''} onchange="setCenterVar('${c.id}', this.checked)"> ${escHtml(c.name)}${c.zero ? ' <span style="opacity:.55">(MW 0)</span>' : (c.inter ? ' <span style="opacity:.55">(Interaktion)</span>' : '')}</label>`).join('')
     : 'Keine metrischen Prädiktoren zu zentrieren (nur normalverteilte Variablen mit Mittelwert ≠ 0, die auf andere wirken, kommen infrage).');
 }
@@ -4225,14 +4259,16 @@ function buildFormulaRHS(targetId) {
   const X = state.exposure;
   const xName = X ? getNodeName(X) : 'X';
   const adjNames = getAdjSetNames();
-  const baseTerms = [xName, ...adjNames];
+  const xc = (targetId && targetId === state.outcome) ? xConfNames() : [];   // Option X × Confounder
+  const xcTerm = xc.length === 1 ? `${xName} * ${xc[0]}` : `${xName} * (${xc.join(' + ')})`;
+  const baseTerms = xc.length ? [xcTerm, ...adjNames.filter(a => !xc.includes(a))] : [xName, ...adjNames];
 
-  // Collect interaction pairs: edges into targetId whose moderator is set
-  const intPairs = targetId
+  // Interaktionspaare: Kanten in targetId mit gesetztem Moderator (Paare, die schon in X * (C…) stehen, entfallen)
+  const intPairs = (targetId
     ? state.edges.filter(e => e.to === targetId && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
         return getEdgeMods(e.id).map(({ mod }) => ({ a: getNodeName(e.from), b: mod }));
       })
-    : [];
+    : []).filter(({ a, b }) => !(xc.length && ((a === xName && xc.includes(b)) || (b === xName && xc.includes(a)))));
 
   if (intPairs.length === 0) return baseTerms.join(' + ');
 
@@ -4485,7 +4521,7 @@ function interactionNoteLines(fitVar) {
   const X = state.exposure, Y = state.outcome;
   if (!X || !Y) return [];
   const xName = getNodeName(X);
-  const involved = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).some(e => {
+  const involved = xConfNames().length > 0 || state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).some(e => {
     return getEdgeMods(e.id).some(({ mod }) => e.from === X || mod === xName);
   });
   if (!involved) return [];
@@ -5479,7 +5515,7 @@ function generateDagittyCode() {
 // EXAMPLES
 // ============================================================
 function clearState() {
-  resetCenterState();
+  resetModelOptions();
   currentExample = null; updateDagInfoBtn(); updateDirectBtn();
   state.nodes = []; state.edges = [];
   state.exposure = null; state.outcome = null;
@@ -7282,7 +7318,7 @@ document.getElementById('btnClearCanvas').addEventListener('click', () => {
   state.analysisResult = null;
   state.highlightAdjSet = new Set();
   state.highlightColliders = new Set();
-  resetCenterState();
+  resetModelOptions();
   document.getElementById('btnDeleteEdge').style.display = 'none';
   renderSidebar();
   runAnalysis();
@@ -7418,9 +7454,10 @@ document.getElementById('btnOpenGComp').addEventListener('click', () => {
     : adjSetNames;
 
   // Interaction pairs for GComp formula (X*M notation)
-  const intPairsForExport = state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
+  const intPairsForExport = xConfNames().map(c => ({ a: exposureName, b: c })).concat(state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).flatMap(e => {
     return getEdgeMods(e.id).map(({ mod }) => ({ a: getName(e.from), b: mod }));
-  });
+  }))
+    .filter((p, i, arr) => arr.findIndex(q => (q.a === p.a && q.b === p.b) || (q.a === p.b && q.b === p.a)) === i);
   // Build formula RHS with interactions
   const baseFormulaVars = [exposureName, ...formulaVars];
   let exportRhsTerms = [...baseFormulaVars];
@@ -7946,6 +7983,7 @@ function exportDagJSON() {
     stdMode: STD_MODE,
     centerManual: CENTER_MANUAL,
     centerOvr: { ...CENTER_OVR },
+    xcInteract: XC_INTERACT,
     simN: document.getElementById('simN')?.value,
     simSeed: document.getElementById('simSeed')?.value,
     rootParams: {},
@@ -8114,6 +8152,7 @@ function importDagJSON(file) {
     CENTER_MANUAL = (typeof data.centerManual === 'boolean') ? data.centerManual : null;
     Object.keys(CENTER_OVR).forEach(k => delete CENTER_OVR[k]);
     Object.entries(data.centerOvr || {}).forEach(([k, v]) => { if (typeof v === 'boolean' && state.nodes.some(n => n.id === k)) CENTER_OVR[k] = v; });
+    XC_INTERACT = !!data.xcInteract; updateXCUI();
     updateCenterUI();
 
     showToast(renamed.length ? 'DAG geladen. Namen wurden zu gültigen R-Namen angepasst: ' + renamed.map(k => k + ' → ' + chk.nameMap[k]).join(', ') : 'DAG geladen.', 'ok');
