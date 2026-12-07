@@ -1154,8 +1154,12 @@ canvas {
     <div id="rCodeWrap" class="code-block-wrap" style="display:none;">
       <div class="code-block-header">
         <span class="code-block-label">R Simulationscode</span>
-        <button class="btn" id="copyR" style="font-size:.7rem;">Kopieren</button>
+        <span style="display:flex;gap:.4rem;align-items:center">
+          <button class="btn" id="btnCenter" type="button" style="font-size:.7rem;" onclick="toggleCenter()" aria-pressed="false" title="Metrische Prädiktoren ohne bedeutsamen Nullpunkt zentrieren (Stichprobenmittel abziehen). Das ändert nur die Parametrisierung des Modells, nicht die Simulation: Die Effekte bleiben gleich; ein Koeffizient neben einer Interaktion gilt dann beim Mittelwert. Standardmäßig an, sobald der DAG eine Moderation enthält.">Metrische Prädiktoren zentrieren</button>
+          <button class="btn" id="copyR" style="font-size:.7rem;">Kopieren</button>
+        </span>
       </div>
+      <div id="centerPanel" style="display:none;font-family:'DM Mono',monospace;font-size:.72rem;color:var(--ink2);line-height:1.8;border-left:2px solid var(--a4);padding:.35rem .65rem;background:var(--panel);margin:.3rem 0"></div>
       <pre class="code-area" id="rCodeArea"></pre>
     </div>
 
@@ -3340,6 +3344,89 @@ function buildPathString(path) {
 // ============================================================
 // STANDARDISIERUNGSMODUS
 // ============================================================
+// ---- Zentrieren metrischer Prädiktoren (Option beim R-Simulationscode) ----
+// CENTER_MANUAL: null = automatisch (an, sobald der DAG eine Moderation enthält); true/false = vom Nutzer gesetzt.
+// CENTER_OVR: je Knoten-ID true/false = Nutzerentscheidung, sonst gilt die Regel. Zentriert wird NACH der Simulation
+// (Spalten von dat), die Simulation selbst und damit alle Basisraten/Effekte bleiben unverändert.
+let CENTER_MANUAL = null;
+const CENTER_OVR = {};
+
+function hasModeration() { return state.edges.some(e => getEdgeMods(e.id).length > 0); }
+function centerActive() { return CENTER_MANUAL !== null ? CENTER_MANUAL : hasModeration(); }
+function isNormalNode(id) { return getParents(id).length === 0 ? getRootDist(id).dist === 'Normal' : getNonRootDist(id) === 'Normal'; }
+// Mittelwert 0 per Konstruktion: Normal-Wurzel mit μ = 0, im Standardisierungsmodus alle Normalverteilungen
+function isAlreadyCentered(id) {
+  if (!isNormalNode(id)) return false;
+  if (STD_MODE) return true;
+  const parents = getParents(id);
+  if (parents.length === 0) return getRootDist(id).mean === 0;
+  // Endogen: Erwartungswert 0, wenn Intercept 0 ist und alle Eltern Mittelwert 0 haben (Interaktionen nicht berücksichtigt)
+  return getNonRootIntercept(id) === 0 && parents.every(isAlreadyCentered);
+}
+// Kandidaten: beobachtete, normalverteilte Knoten, die auf andere wirken (Prädiktoren) und nicht das Outcome sind
+// Knoten, die an einer Interaktion beteiligt sind (Quelle der moderierten Kante und Moderator)
+function interactionNodeIds() {
+  const s = new Set();
+  state.edges.forEach(e => {
+    const mods = getEdgeMods(e.id);
+    if (!mods.length) return;
+    s.add(e.from);
+    mods.forEach(({ mod }) => { const n = state.nodes.find(q => q.name === mod); if (n) s.add(n.id); });
+  });
+  return s;
+}
+// Vorbelegung: gibt es eine Moderation, werden die an Interaktionen beteiligten Variablen zentriert (weitere optional);
+// ohne Moderation (Nutzer schaltet selbst ein) alle metrischen Prädiktoren, die nicht schon Mittelwert 0 haben.
+function centerCandidates() {
+  const inter = interactionNodeIds(), modOn = hasModeration();
+  return state.nodes
+    .filter(n => !n.latent && n.id !== state.outcome && state.edges.some(e => e.from === n.id) && isNormalNode(n.id))
+    .map(n => { const zero = isAlreadyCentered(n.id), isInter = inter.has(n.id);
+                return { id: n.id, name: n.name, zero, inter: isInter, auto: isInter || (!modOn && !zero) }; });   // an Interaktionen beteiligte Variablen immer (auch bei Design-Mittelwert 0: echte Daten haben nie exakt 0)
+}
+function centeredNodeNames() {
+  if (!centerActive()) return new Set();
+  return new Set(centerCandidates().filter(c => CENTER_OVR[c.id] !== undefined ? CENTER_OVR[c.id] : c.auto).map(c => c.name));
+}
+// Sind bei einer Interaktion mit der Exposition alle beteiligten Partner-Variablen zentriert (bzw. Mittelwert 0)?
+function interactionPartnersCentered() {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return false;
+  const xName = getNodeName(X), cen = centeredNodeNames();
+  const ok = name => { const n = state.nodes.find(q => q.name === name); return !!n && (cen.has(name) || isAlreadyCentered(n.id)); };
+  return state.edges.filter(e => e.to === Y && !state.nodes.find(n => n.id === e.from)?.latent).every(e =>
+    getEdgeMods(e.id).every(({ mod }) => {
+      if (e.from === X) return ok(mod);
+      if (mod === xName) return ok(getNodeName(e.from));
+      return true;
+    }));
+}
+function updateCenterUI() {
+  const btn = document.getElementById('btnCenter'), panel = document.getElementById('centerPanel');
+  if (!btn || !panel) return;
+  const on = centerActive();
+  btn.style.borderColor = on ? 'var(--ink)' : '';
+  btn.style.color = on ? 'var(--ink)' : '';
+  btn.style.background = on ? 'rgba(200,122,216,.07)' : '';
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  panel.style.display = on ? '' : 'none';
+  if (!on) return;
+  const cands = centerCandidates(), cen = centeredNodeNames();
+  panel.innerHTML = (CENTER_MANUAL === null ? 'Automatisch aktiv, weil der DAG eine Moderation enthält. Vorbelegt sind die an Interaktionen beteiligten Variablen; weitere lassen sich zuschalten. Mit einem Klick auf die Schaltfläche abschaltbar.<br>' : '') + (cands.length
+    ? 'Zentriert (Stichprobenmittel): ' + cands.map(c => `<label style="margin-right:.8rem;white-space:nowrap"><input type="checkbox"${cen.has(c.name) ? ' checked' : ''} onchange="setCenterVar('${c.id}', this.checked)"> ${escHtml(c.name)}${c.zero ? ' <span style="opacity:.55">(MW 0)</span>' : (c.inter ? ' <span style="opacity:.55">(Interaktion)</span>' : '')}</label>`).join('')
+    : 'Keine metrischen Prädiktoren zu zentrieren (nur normalverteilte Variablen mit Mittelwert ≠ 0, die auf andere wirken, kommen infrage).');
+}
+function refreshVisibleCode() {
+  [['rCodeWrap', 'btnGenR'], ['brmsCodeWrap', 'btnGenBrms'], ['tmbCodeWrap', 'btnGenTMB'], ['powerCodeWrap', 'btnGenPower']].forEach(([w, b]) => {
+    const wrap = document.getElementById(w), btn = document.getElementById(b);
+    if (wrap && btn && wrap.style.display === 'block') btn.click();
+  });
+  refreshImplCode();
+}
+function toggleCenter() { CENTER_MANUAL = !centerActive(); updateCenterUI(); refreshVisibleCode(); }
+function setCenterVar(id, v) { CENTER_OVR[id] = !!v; updateCenterUI(); refreshVisibleCode(); }
+function resetCenterState() { CENTER_MANUAL = null; Object.keys(CENTER_OVR).forEach(k => delete CENTER_OVR[k]); }
+
 let STD_MODE = false;
 
 function toggleStdMode() {
@@ -3571,12 +3658,14 @@ function updatePartB() {
   updateRootNodeTable();
   updateNonRootSdTable();
   if (STD_MODE) applyStdMode();
+  updateCenterUI();
   refreshImplCode();
 }
 
 // Verteilungs-Änderungen (Wurzel- und Endogen-Dropdowns) → Code der testbaren Implikationen live nachziehen
 document.getElementById('partBContent').addEventListener('change', e => {
   if (e.target.matches('[data-root-dist],[data-nonroot-dist]')) refreshImplCode();
+  if (e.target.matches('[data-root-dist],[data-nonroot-dist],[data-root-mean]')) updateCenterUI();
 });
 
 function getEdgeCoef(edgeId) {
@@ -3653,10 +3742,12 @@ function updateEdgeCoefTable(op) {
 function addEdgeMod(edgeId, modName, bint) {
   if (!modName) return;
   updateEdgeCoefTable({ add: { edgeId, mod: modName, int: (bint === undefined || bint === null || bint === '') ? '0.3' : String(bint) } });
+  updateCenterUI();
 }
 
 function removeEdgeMod(edgeId, modName) {
   updateEdgeCoefTable({ remove: { edgeId, mod: modName } });
+  updateCenterUI();
 }
 
 function updateRootNodeTable() {
@@ -4086,6 +4177,15 @@ function buildNodeSimLines() {
   }
   lines.push('', `dat <- data.frame(id = 1:n, ${observedNames.join(', ')})  # id erleichtert späteres Umformen ins Long-Format (z.B. pivot_longer)`);
 
+  // Zentrierung metrischer Prädiktoren — nach der Simulation, damit Basisraten und Effekte unverändert bleiben
+  {
+    const ctrNames = order.map(id => state.nodes.find(n => n.id === id)).filter(nd => nd && centeredNodeNames().has(nd.name)).map(nd => nd.name);
+    if (ctrNames.length > 0) {
+      lines.push('', '# Zentrierung metrischer Prädiktoren (Stichprobenmittel). Das ändert nur die Parametrisierung des Modells, nicht die Simulation:', '# Die Effekte bleiben gleich; ein Koeffizient neben einer Interaktion gilt dann beim Mittelwert der zentrierten Variable.');
+      ctrNames.forEach(nm => lines.push(`dat$${nm} <- dat$${nm} - mean(dat$${nm})`));
+    }
+  }
+
   // Auto as.factor for Bernoulli exposure (root or endogenous)
   if (state.exposure) {
     const expNode = state.nodes.find(n => n.id === state.exposure && !n.latent);
@@ -4389,6 +4489,14 @@ function interactionNoteLines(fitVar) {
     return getEdgeMods(e.id).some(({ mod }) => e.from === X || mod === xName);
   });
   if (!involved) return [];
+  if (interactionPartnersCentered()) return [
+    '',
+    '# Interaktion mit der Exposition: Die beteiligte Variable ist zentriert — der Koeffizient von X ist daher der Effekt beim Mittelwert dieser Variable',
+    '# (im linearen Modell = Durchschnittseffekt). Durchschnittlicher Effekt in der Stichprobe (g-Berechnung über marginale Effekte;',
+    '# Arel-Bundock, Paket marginaleffects):',
+    'library(marginaleffects)',
+    `avg_comparisons(${fitVar}, variables = "${xName}"${fitVar === 'fit_tmb' ? ', re.form = NA' : ''})`,
+  ];
   return [
     '',
     '# ⚠ Interaktion mit der Exposition: X steht im Modell in Wechselwirkung mit einem Moderator. Dann ist der Koeffizient von X',
@@ -5371,6 +5479,7 @@ function generateDagittyCode() {
 // EXAMPLES
 // ============================================================
 function clearState() {
+  resetCenterState();
   currentExample = null; updateDagInfoBtn(); updateDirectBtn();
   state.nodes = []; state.edges = [];
   state.exposure = null; state.outcome = null;
@@ -7173,6 +7282,7 @@ document.getElementById('btnClearCanvas').addEventListener('click', () => {
   state.analysisResult = null;
   state.highlightAdjSet = new Set();
   state.highlightColliders = new Set();
+  resetCenterState();
   document.getElementById('btnDeleteEdge').style.display = 'none';
   renderSidebar();
   runAnalysis();
@@ -7834,6 +7944,8 @@ function exportDagJSON() {
     outcome: state.outcome,
     effectType: getEffectType(),
     stdMode: STD_MODE,
+    centerManual: CENTER_MANUAL,
+    centerOvr: { ...CENTER_OVR },
     simN: document.getElementById('simN')?.value,
     simSeed: document.getElementById('simSeed')?.value,
     rootParams: {},
@@ -7999,6 +8111,10 @@ function importDagJSON(file) {
     // root's μ=0/SD=1 and recomputes every σ_residual, which should win over whatever
     // plain values were just restored above.
     if (!!data.stdMode !== STD_MODE) toggleStdMode();
+    CENTER_MANUAL = (typeof data.centerManual === 'boolean') ? data.centerManual : null;
+    Object.keys(CENTER_OVR).forEach(k => delete CENTER_OVR[k]);
+    Object.entries(data.centerOvr || {}).forEach(([k, v]) => { if (typeof v === 'boolean' && state.nodes.some(n => n.id === k)) CENTER_OVR[k] = v; });
+    updateCenterUI();
 
     showToast(renamed.length ? 'DAG geladen. Namen wurden zu gültigen R-Namen angepasst: ' + renamed.map(k => k + ' → ' + chk.nameMap[k]).join(', ') : 'DAG geladen.', 'ok');
   };
@@ -8101,6 +8217,7 @@ const GB_HELP_HTML = `
     <li>W muss eine eigene Kante W → Y haben — sonst erscheint eine Warnung im generierten Code</li>
     <li>Mehrere Kanten können gleichzeitig Moderatoren haben, und eine Kante kann mehrere Moderatoren haben (je Moderator eine eigene Zeile, mit ✕ entfernbar)</li>
     <li>Im brms-Export wird automatisch <code>X * W</code> statt <code>X + W</code> geschrieben (R-Konvention für Interaktion)</li>
+    <li>Die Schaltfläche „Metrische Prädiktoren zentrieren“ (beim R-Simulationscode, neben „Kopieren“) zieht bei normalverteilten Prädiktoren, die keinen bedeutsamen Nullpunkt haben, das Stichprobenmittel ab. Das geschieht nach der Simulation: Die Effekte bleiben gleich, nur ein Koeffizient neben einer Interaktion gilt dann beim Mittelwert. Bei Moderation ist die Option automatisch an; einzelne Variablen lassen sich abwählen.</li>
     <li>W erscheint im GComp Builder als Interaktionsterm in der vorgeschlagenen Formel</li>
   </ul>
 
