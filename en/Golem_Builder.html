@@ -2035,9 +2035,15 @@ function brmsCondIVLines(condIVs, xName, yName) {
       `  mvbf(bf_${xName}${sfx}, bf_${yName}${sfx}, rescor = TRUE),`,
       '  data = dat,',
       '  # prior = c()  # Please specify priors yourself (recommended!).',
-      '  chains = 4, iter = 2000',
+      '  chains = 4, iter = 2000, warmup = 1000, cores = 4,',
+      '  seed = 42',
       ')',
-      `# Causal effect ${xName}→${yName}: fixef(fit_iv_bayes${sfx})["${yName}_${xv}",]`);
+      `# Causal effect ${xName}→${yName}: fixef(fit_iv_bayes${sfx})["${yName}_${xv}",]`,
+      '',
+      '# Evaluation with marginaleffects (parallel to the adjustment analysis): causal effect with posterior interval',
+      'library(marginaleffects)',
+      `avg_comparisons(fit_iv_bayes${sfx}, variables = "${xv}", resp = "${yName}")`,
+      `# In this linear model identical to b_${yName}_${xv}; for a binary X the contrast 1 vs. 0.`);
   });
   return lines;
 }
@@ -4689,8 +4695,8 @@ function brmsIVLines(instruments) {
       `# rho = rescor__${xv}__${yName} estimates the confounding strength of U.`,
       `# b_${yName}_${xv} is the causal effect of ${xName} on ${yName}, correctly estimated despite U.`,
       '',
-      ...(expCoef(xName) !== xName ? [`dat$${xName}Num <- as.numeric(as.character(dat$${xName}))  # 0/1 numeric: brms gaussian does not allow a factor response`] : []),
       ...ivApproxNoteLines(xName, yName, true),
+      ...(expCoef(xName) !== xName ? [`dat$${xName}Num <- as.numeric(as.character(dat$${xName}))  # 0/1 numeric: brms gaussian does not allow a factor response`] : []),
       'library(brms)',
       `bf_${xName} <- bf(${xv} ~ ${zStr})`,
       `bf_${yName} <- bf(${yName} ~ ${xv})`,
@@ -4699,10 +4705,16 @@ function brmsIVLines(instruments) {
       `  mvbf(bf_${xName}, bf_${yName}, rescor = TRUE),`,
       '  data = dat,',
       '  # prior = c()  # Please specify priors yourself (recommended!).',
-      '  chains = 4, iter = 2000',
+      '  chains = 4, iter = 2000, warmup = 1000, cores = 4,',
+      '  seed = 42',
       ')',
       `# Causal effect ${xName}→${yName}: fixef(fit_iv_bayes)["${yName}_${xv}",]`,
       `# Confounding strength U: VarCorr(fit_iv_bayes) → rescor__${xv}__${yName}`,
+      '',
+      '# Evaluation with marginaleffects (parallel to the adjustment analysis): causal effect with posterior interval',
+      'library(marginaleffects)',
+      `avg_comparisons(fit_iv_bayes, variables = "${xv}", resp = "${yName}")`,
+      `# In this linear model identical to b_${yName}_${xv}; for a binary X the contrast 1 vs. 0.`,
     ];
 }
 

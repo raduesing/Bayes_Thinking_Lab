@@ -2034,9 +2034,15 @@ function brmsCondIVLines(condIVs, xName, yName) {
       `  mvbf(bf_${xName}${sfx}, bf_${yName}${sfx}, rescor = TRUE),`,
       '  data = dat,',
       '  # prior = c()  # Bitte Priors selbst festlegen (empfohlen!).',
-      '  chains = 4, iter = 2000',
+      '  chains = 4, iter = 2000, warmup = 1000, cores = 4,',
+      '  seed = 42',
       ')',
-      `# Kausaler Effekt ${xName}→${yName}: fixef(fit_iv_bayes${sfx})["${yName}_${xv}",]`);
+      `# Kausaler Effekt ${xName}→${yName}: fixef(fit_iv_bayes${sfx})["${yName}_${xv}",]`,
+      '',
+      '# Auswertung mit marginaleffects (parallel zur Adjustierungsanalyse): kausaler Effekt mit Posterior-Intervall',
+      'library(marginaleffects)',
+      `avg_comparisons(fit_iv_bayes${sfx}, variables = "${xv}", resp = "${yName}")`,
+      `# Im linearen Modell identisch mit b_${yName}_${xv}; bei binärem X der Kontrast 1 vs. 0.`);
   });
   return lines;
 }
@@ -4699,8 +4705,8 @@ function brmsIVLines(instruments) {
       `# rho = rescor__${xv}__${yName} schätzt die Konfundierungsstärke durch U.`,
       `# b_${yName}_${xv} ist der kausale Effekt von ${xName} auf ${yName}, korrekt trotz U.`,
       '',
-      ...(expCoef(xName) !== xName ? [`dat$${xName}Num <-as.numeric(as.character(dat$${xName}))  # 0/1 numerisch: brms-gaussian erlaubt keine Faktor-Antwort`] : []),
       ...ivApproxNoteLines(xName, yName, true),
+      ...(expCoef(xName) !== xName ? [`dat$${xName}Num <-as.numeric(as.character(dat$${xName}))  # 0/1 numerisch: brms-gaussian erlaubt keine Faktor-Antwort`] : []),
       'library(brms)',
       `bf_${xName} <- bf(${xv} ~ ${zStr})`,
       `bf_${yName} <- bf(${yName} ~ ${xv})`,
@@ -4709,10 +4715,16 @@ function brmsIVLines(instruments) {
       `  mvbf(bf_${xName}, bf_${yName}, rescor = TRUE),`,
       '  data = dat,',
       '  # prior = c()  # Bitte Priors selbst festlegen (empfohlen!).',
-      '  chains = 4, iter = 2000',
+      '  chains = 4, iter = 2000, warmup = 1000, cores = 4,',
+      '  seed = 42',
       ')',
       `# Kausaler Effekt ${xName}→${yName}: fixef(fit_iv_bayes)["${yName}_${xv}",]`,
       `# Konfundierungsstärke U: VarCorr(fit_iv_bayes) → rescor__${xv}__${yName}`,
+      '',
+      '# Auswertung mit marginaleffects (parallel zur Adjustierungsanalyse): kausaler Effekt mit Posterior-Intervall',
+      'library(marginaleffects)',
+      `avg_comparisons(fit_iv_bayes, variables = "${xv}", resp = "${yName}")`,
+      `# Im linearen Modell identisch mit b_${yName}_${xv}; bei binärem X der Kontrast 1 vs. 0.`,
     ];
 }
 
