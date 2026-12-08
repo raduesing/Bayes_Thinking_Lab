@@ -1115,8 +1115,9 @@ canvas {
         β is directly the standardized path coefficient (<a class="glo-link" href="Referenzen.html#ref-wright-1921" target="_blank" title="Wright, S. (1921). Correlation and causation. Journal of Agricultural Research, 20.">Wright 1921</a>, <a class="glo-link" href="Referenzen.html#ref-rosseel-2012" target="_blank" title="Rosseel, Y. (2012). lavaan: An R Package for Structural Equation Modeling. Journal of Statistical Software, 48(2).">lavaan</a>, dagitty).<br>
         Root nodes are fixed to <b>μ=0, SD=1</b>. Non-normally distributed ancestors
         (Bernoulli/Poisson/Gamma) are approximated as Var=1/uncorrelated in this calculation
-        (<b>≈</b> marker) — their variance can't be linearly decomposed the same way.
-        <span id="stdModeGlobalWarn" style="display:none;color:var(--danger)"><br>⚠ One or more nodes: Var(predictor) ≥ 1 — σ_residual² would be negative. Reduce β values.</span>
+        (<b>≈</b> marker) — their variance can't be linearly decomposed the same way.<br>
+        When you switch it on, coefficients that would let a node get ≥ 90 % of its variance from its parents are scaled down automatically to 70 % (signs and ratios are kept) so that σ_residual stays valid; switching it off restores the original values. You can adjust them at any time — if you leave the valid range the warning reappears.
+        <span id="stdModeGlobalWarn" style="display:none;color:var(--danger)"><br>⚠ One or more nodes: Var(predictor) ≥ 1 — σ_residual² would be negative. Reduce β values. <button type="button" class="btn" style="font-size:.68rem;padding:.1rem .5rem;margin-left:.4rem" onclick="stdAutoFitClick()">Adjust values automatically</button></span>
       </div>
     </div>
 
@@ -3354,6 +3355,53 @@ function buildPathString(path) {
 // ============================================================
 // STANDARDIZATION MODE
 // ============================================================
+// ---- Standardisierungsmodus: Koeffizienten beim Einschalten automatisch so skalieren, dass σ_residual gültig bleibt ----
+const STD_TRIGGER = 0.9;   // ab dieser erklärten Varianz (Var des linearen Prädiktors) wird skaliert
+const STD_TARGET  = 0.7;   // Zielwert danach: Rest-SD ≈ 0,55 — genug Spielraum zum Nachjustieren
+const STD_BACKUP = {};     // 'coef|kante' bzw. 'int|kante|moderator' → { orig, adj }: Werte vor der Anpassung (zum Zurücksetzen beim Ausschalten)
+
+function stdSetInput(key, inp, nv) {
+  if (!STD_BACKUP[key]) STD_BACKUP[key] = { orig: inp.value, adj: String(nv) }; else STD_BACKUP[key].adj = String(nv);
+  inp.value = String(nv);
+}
+// Geht die Knoten in topologischer Reihenfolge durch: Hat ein normalverteilter Knoten Var(linearer Prädiktor) > STD_TRIGGER, werden seine
+// eingehenden Koeffizienten (β und β_int) gemeinsam mit demselben Faktor skaliert (die Varianz ist in allen Koeffizienten homogen vom Grad 2,
+// also wird sie genau STD_TARGET). Wiederholt, bis kein Knoten mehr darüber liegt; weiter unten liegende Knoten ändern sich nur, wenn sie
+// nach der Anpassung ihrer Vorfahren noch zu hoch sind.
+function autoFitStdCoefficients() {
+  const changed = new Set(), nodes = [];
+  for (let pass = 0; pass < 80; pass++) {
+    const info = computeStdCovariances();
+    const bad = topoSort().find(id => info.sigmaInfo[id] && info.sigmaInfo[id].varLp > STD_TRIGGER);
+    if (!bad) break;
+    const f = Math.sqrt(STD_TARGET / info.sigmaInfo[bad].varLp);
+    if (!nodes.includes(getNodeName(bad))) nodes.push(getNodeName(bad));
+    getParents(bad).forEach(pid => {
+      const edge = state.edges.find(e => e.from === pid && e.to === bad); if (!edge) return;
+      const c = document.querySelector(`[data-edge-coef="${edge.id}"]`);
+      if (c) { stdSetInput('coef|' + edge.id, c, Math.round(getEdgeCoef(edge.id) * f * 100) / 100); changed.add('coef|' + edge.id); }
+      document.querySelectorAll(`[data-edge-int="${edge.id}"]`).forEach(inp => {
+        const v = parseFloat(inp.value); if (!Number.isFinite(v)) return;
+        stdSetInput('int|' + edge.id + '|' + inp.dataset.mod, inp, Math.round(v * f * 100) / 100); changed.add('int|' + edge.id + '|' + inp.dataset.mod);
+      });
+    });
+  }
+  return { count: changed.size, nodes };
+}
+function restoreStdBackup() {
+  Object.entries(STD_BACKUP).forEach(([key, b]) => {
+    const [kind, id, mod] = key.split('|');
+    const inp = [...document.querySelectorAll(kind === 'coef' ? `[data-edge-coef="${id}"]` : `[data-edge-int="${id}"]`)].find(x => kind === 'coef' || x.dataset.mod === mod);
+    if (inp && inp.value === b.adj) inp.value = b.orig;   // nur zurücksetzen, wenn der Nutzer den angepassten Wert nicht selbst geändert hat
+    delete STD_BACKUP[key];
+  });
+}
+function stdAutoFitClick() {
+  const r = autoFitStdCoefficients();
+  applyStdMode();
+  if (r.count) showToast(`Standardization mode: ${r.count} coefficient${r.count === 1 ? '' : 's'} at ${r.nodes.join(', ')} scaled so that all variances stay 1 — the original values return when you switch it off.`, 'ok');
+}
+
 // ---- Modelloption: Exposition × Confounder (Y ~ X * (C1 + C2)) — wirkt auf die Auswertungsformel, nicht auf die Simulation ----
 let XC_INTERACT = false;
 // Die Option wirkt nur im Standardmodell mit Adjustierungsset: nicht bei Mediatoren (Mediationscode) und nicht bei IV/Front Door
@@ -3377,7 +3425,7 @@ function updateXCUI() {
   if (h) h.textContent = (XC_INTERACT && state.exposure && state.outcome && !xcApplies()) ? 'Has no effect in this DAG — mediation, IV or front-door code is generated there.' : '';
 }
 function toggleXC(v) { XC_INTERACT = !!v; updateCenterUI(); refreshVisibleCode(); }
-function resetModelOptions() { XC_INTERACT = false; resetCenterState(); updateXCUI(); }
+function resetModelOptions() { XC_INTERACT = false; resetCenterState(); updateXCUI(); Object.keys(STD_BACKUP).forEach(k => delete STD_BACKUP[k]); }
 
 // ---- Zentrieren metrischer Prädiktoren (Option beim R-Simulationscode) ----
 // CENTER_MANUAL: null = automatisch (an, sobald der DAG eine Moderation enthält); true/false = vom Nutzer gesetzt.
@@ -3468,7 +3516,7 @@ function resetCenterState() { CENTER_MANUAL = null; Object.keys(CENTER_OVR).forE
 
 let STD_MODE = false;
 
-function toggleStdMode() {
+function toggleStdMode(skipAutoFit) {
   STD_MODE = !STD_MODE;
   const btn = document.getElementById('btnStdMode');
   const note = document.getElementById('stdModeNote');
@@ -3478,7 +3526,10 @@ function toggleStdMode() {
     btn.style.background   = STD_MODE ? 'rgba(200,122,216,.07)' : 'transparent';
   }
   if (note) note.style.display = STD_MODE ? '' : 'none';
+  const r = (STD_MODE && !skipAutoFit) ? autoFitStdCoefficients() : null;   // zu große Koeffizienten direkt auf einen gültigen Bereich skalieren
+  if (!STD_MODE) restoreStdBackup();                                         // beim Ausschalten die Ursprungswerte zurück
   applyStdMode();
+  if (r && r.count) showToast(`Standardization mode: ${r.count} coefficient${r.count === 1 ? '' : 's'} at ${r.nodes.join(', ')} scaled so that all variances stay 1 — the original values return when you switch it off.`, 'ok');
 }
 
 // σ_residual for a node in standardization mode — via DAG-wide covariance propagation
@@ -8151,7 +8202,8 @@ function importDagJSON(file) {
     // Apply standardization mode LAST — if it was on when saved, this (re-)forces every
     // root's μ=0/SD=1 and recomputes every σ_residual, which should win over whatever
     // plain values were just restored above.
-    if (!!data.stdMode !== STD_MODE) toggleStdMode();
+    Object.keys(STD_BACKUP).forEach(k => delete STD_BACKUP[k]);
+    if (!!data.stdMode !== STD_MODE) toggleStdMode(true);   // gespeicherte Werte nicht verändern
     CENTER_MANUAL = (typeof data.centerManual === 'boolean') ? data.centerManual : null;
     Object.keys(CENTER_OVR).forEach(k => delete CENTER_OVR[k]);
     Object.entries(data.centerOvr || {}).forEach(([k, v]) => { if (typeof v === 'boolean' && state.nodes.some(n => n.id === k)) CENTER_OVR[k] = v; });
@@ -8248,6 +8300,7 @@ const GB_HELP_HTML = `
   <ul>
     <li>Computes σ_residual from the <em>actual</em> covariance of all ancestors in the DAG (not just the direct parents) — so it also captures correlations from shared ancestors, e.g. a confounder acting via two paths, or a moderator/interaction term.</li>
     <li><strong>⚠ badge / warning:</strong> if the model-implied variance of the predictor reaches ≥ 1, σ_residual² would be negative — reduce the β values.</li>
+    <li><strong>Automatic adjustment:</strong> when you switch it on (and via the button in the warning), coefficients that are too large are scaled down so that every node gets at most 70 % of its variance from its parents. Signs and ratios of a node's coefficients are kept; switching it off restores the original values.</li>
     <li><strong>≈ badge:</strong> flags nodes whose ancestor chain includes a non-normally distributed node (Bernoulli/Poisson/Gamma, or a node with its own interaction term) — their variance can't be decomposed exactly linearly and is approximated as Var=1/uncorrelated. The badge's tooltip explains this in detail.</li>
     <li>Bernoulli/Poisson <em>root</em> nodes keep their own distribution (not forced to 0/1) — their exact variance (p·(1−p) or λ) is still used correctly when computing their children's values.</li>
   </ul>
