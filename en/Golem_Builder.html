@@ -4675,18 +4675,8 @@ function fdPostprocessTMB(fdLines, mediatorIds, topology, xName, yName) {
   }
 }
 
-function generateBrmsCode() {
-  const X = state.exposure, Y = state.outcome;
-  const yName = Y ? getNodeName(Y) : 'Y';
-  const xName = X ? getNodeName(X) : 'X';
-
-  // Check special patterns
-  const instruments = X && Y ? detectInstruments() : [];
-  const realMediators = X && Y ? [...getMediators()].filter(id => id !== X && id !== Y) : [];
-  const adjInfoIV = X && Y ? findAdjustmentSets() : null;
-  const needsLatentWorkaroundB = !!(adjInfoIV && adjInfoIV.unblockableLatentPaths.length > 0);
-
-  if (needsLatentWorkaroundB && instruments.length > 0) {
+function brmsIVLines(instruments) {
+  const yName = getNodeName(state.outcome), xName = getNodeName(state.exposure);
     const zNames = instruments.map(id => getNodeName(id));
     const zStr = zNames.join(' + ');
     const zLabel = zNames.join(', ');
@@ -4713,7 +4703,98 @@ function generateBrmsCode() {
       ')',
       `# Causal effect ${xName}→${yName}: fixef(fit_iv_bayes)["${yName}_${xv}",]`,
       `# Confounding strength U: VarCorr(fit_iv_bayes) → rescor__${xv}__${yName}`,
-    ].join('\n');
+    ];
+}
+
+function tmbIVLines(instruments, glmmFamily) {
+  const yName = getNodeName(state.outcome), xName = getNodeName(state.exposure);
+    const zNames = instruments.map(id => getNodeName(id));
+    const zStr = zNames.join(' + ');
+    const zLabel = zNames.join(', ');
+    return [
+      '',
+      '# ============================================================',
+      `# INSTRUMENTAL VARIABLE — Frequentist  (Instruments: ${zLabel})`,
+      '# Source: Angrist & Pischke (2009) Mostly Harmless Econometrics',
+      '# ============================================================',
+      '',
+      '# Option A: ivreg() — Two-Stage Least Squares (recommended for linear IV)',
+      `# The | ${zStr} means: "instrument ${xName} by ${zLabel}"`,
+      `# Multiple instruments → overidentified model → Sargan/Hansen test possible`,
+      '# Diagnostics: Wu-Hausman (X endogenous?), Weak instrument test (F > 10)',
+      'library(AER)',
+      `fit_iv_freq <- ivreg(${yName} ~ ${xName} | ${zStr}, data = dat)`,
+      'summary(fit_iv_freq, diagnostics = TRUE)',
+      ...ivApproxNoteLines(xName, yName, false),
+      '',
+      '# Option B: manual 2SLS with glmmTMB (for GLM families)',
+      'library(glmmTMB)',
+      `# Stage 1: regress ${xName} on all instruments → U-purged X̂`,
+      `fit_iv1 <- glmmTMB(${xName} ~ ${zStr}, data = dat, family = gaussian())`,
+      `dat$${xName}_hat <- fitted(fit_iv1)   # X̂ contains only Z-variation, not U`,
+      '',
+      `# Stage 2: regress ${yName} on X̂ — U's influence is no longer in X̂`,
+      `fit_iv2 <- glmmTMB(${yName} ~ ${xName}_hat, data = dat, family = ${glmmFamily})`,
+      'summary(fit_iv2)',
+      '# WARNING: Standard errors from stage 2 are too small (2SLS problem).',
+      '# For correct SEs: use ivreg() or bootstrap.',
+      `iv_effect <- fixef(fit_iv2)$cond["${xName}_hat"]`,
+      `cat("IV estimator (2SLS) for ${xName}→${yName}: ", iv_effect, "\\n")`,
+      ...(glmmFamily !== 'gaussian()' ? [
+        '',
+        '# ⚠ Y is not normally distributed: plugging X-hat into a GLM with a nonlinear link ("plug-in", 2SPS)',
+        '#   is in general NOT consistent. With a logit link the coefficient is typically attenuated clearly',
+        '#   (simulation: true 0.8 → plug-in ≈ 0.5). Better: two-stage residual inclusion (2SRI) — X stays in the model,',
+        '#   and the first-stage residual enters as an additional regressor. (Do not confuse with "continue with the residuals":',
+        '#   nothing is replaced here, the residual merely absorbs the endogeneity.) Bootstrap the standard errors.',
+        `dat$${xName}_res <- resid(fit_iv1)`,
+        `fit_iv2_sri <- glmmTMB(${yName} ~ ${xName} + ${xName}_res, data = dat, family = ${glmmFamily})`,
+        `cat("IV estimator (2SRI) for ${xName}→${yName}: ", fixef(fit_iv2_sri)$cond["${expCoef(xName)}"], "\\n")`,
+      ] : []),
+      '',
+      '# For comparison: naive estimator (biased due to U)',
+      `fit_naive_freq <- glmmTMB(${yName} ~ ${xName}, data = dat, family = ${glmmFamily})`,
+      `cat("Naive estimator (biased): ", fixef(fit_naive_freq)$cond["${expCoef(xName)}"], "\\n")`,
+    ];
+}
+
+// Hilfsfunktionen: auskommentierter IV-Zusatz im Standardmodell (Adjustierungsset ist gültig UND es gibt ein einfaches Instrument)
+// Code-Zeilen bekommen "# ", bestehende Kommentarzeilen "##" — so bleiben sie nach dem Einkommentieren (Strg+Umschalt+C) Kommentare.
+function commentOutR(lines) { return lines.map(l => l === '' ? '' : (l.startsWith('#') ? '#' + l : '# ' + l)); }
+function ivOptionalLines(kind) {
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return [];
+  const instruments = detectInstruments();
+  const adj = findAdjustmentSets();
+  if (!instruments.length || (adj && adj.unblockableLatentPaths.length > 0)) return [];   // sonst läuft IV ohnehin als Hauptcode
+  const zLabel = instruments.map(id => getNodeName(id)).join(', ');
+  const body = kind === 'brms' ? brmsIVLines(instruments)
+    : tmbIVLines(instruments, { Normal: 'gaussian()', Bernoulli: 'binomial(link="logit")', Poisson: 'poisson(link="log")', Gamma: 'Gamma(link="log")' }[getOutcomeDist()] || 'gaussian()');
+  return [
+    '',
+    '# ============================================================',
+    `# OPTIONAL (commented out): instrumental-variable estimate — instrument(s): ${zLabel}`,
+    '# The main route is the adjustment set above. The instrument gives a second, independent estimate (robustness check):',
+    '# it stays valid even if a confounder were unobserved, but it needs the exclusion restriction, is much less precise,',
+    '# and for a binary X estimates the effect for compliers (LATE). To use it, uncomment the lines below (RStudio: select, Ctrl+Shift+C).',
+    '# ============================================================',
+    ...commentOutR(body),
+  ];
+}
+
+function generateBrmsCode() {
+  const X = state.exposure, Y = state.outcome;
+  const yName = Y ? getNodeName(Y) : 'Y';
+  const xName = X ? getNodeName(X) : 'X';
+
+  // Check special patterns
+  const instruments = X && Y ? detectInstruments() : [];
+  const realMediators = X && Y ? [...getMediators()].filter(id => id !== X && id !== Y) : [];
+  const adjInfoIV = X && Y ? findAdjustmentSets() : null;
+  const needsLatentWorkaroundB = !!(adjInfoIV && adjInfoIV.unblockableLatentPaths.length > 0);
+
+  if (needsLatentWorkaroundB && instruments.length > 0) {
+    return brmsIVLines(instruments).join('\n');
   }
 
   const condIVsB = needsLatentWorkaroundB && instruments.length === 0 ? conditionalIVsForCode() : [];
@@ -4728,7 +4809,8 @@ function generateBrmsCode() {
   }
 
   if (realMediators.length > 0) {
-    return generateMediationCode();
+    const ivTail = ivOptionalLines('brms');   // auskommentierter IV-Zusatz (schätzt den totalen Effekt), falls ein einfaches Instrument existiert
+    return generateMediationCode() + (ivTail.length ? '\n' + ivTail.join('\n') : '');
   }
 
   // General case
@@ -4755,6 +4837,7 @@ function generateBrmsCode() {
     ...scaleNoteLines(),
     ...interactionNoteLines('fit_brms'),
     ...heterogeneityHintLines(),
+    ...ivOptionalLines('brms'),
   ].join('\n');
 }
 
@@ -4809,58 +4892,12 @@ function generateTMBCode() {
       ...scaleNoteLines(),
       ...interactionNoteLines('fit_tmb'),
       ...heterogeneityHintLines(),
+      ...ivOptionalLines('tmb'),
     ];
   }
 
   if (needsLatentWorkaround && instruments.length > 0) {
-    const zNames = instruments.map(id => getNodeName(id));
-    const zStr = zNames.join(' + ');
-    const zLabel = zNames.join(', ');
-    baseCode = baseCode.concat([
-      '',
-      '# ============================================================',
-      `# INSTRUMENTAL VARIABLE — Frequentist  (Instruments: ${zLabel})`,
-      '# Source: Angrist & Pischke (2009) Mostly Harmless Econometrics',
-      '# ============================================================',
-      '',
-      '# Option A: ivreg() — Two-Stage Least Squares (recommended for linear IV)',
-      `# The | ${zStr} means: "instrument ${xName} by ${zLabel}"`,
-      `# Multiple instruments → overidentified model → Sargan/Hansen test possible`,
-      '# Diagnostics: Wu-Hausman (X endogenous?), Weak instrument test (F > 10)',
-      'library(AER)',
-      `fit_iv_freq <- ivreg(${yName} ~ ${xName} | ${zStr}, data = dat)`,
-      'summary(fit_iv_freq, diagnostics = TRUE)',
-      ...ivApproxNoteLines(xName, yName, false),
-      '',
-      '# Option B: manual 2SLS with glmmTMB (for GLM families)',
-      'library(glmmTMB)',
-      `# Stage 1: regress ${xName} on all instruments → U-purged X̂`,
-      `fit_iv1 <- glmmTMB(${xName} ~ ${zStr}, data = dat, family = gaussian())`,
-      `dat$${xName}_hat <- fitted(fit_iv1)   # X̂ contains only Z-variation, not U`,
-      '',
-      `# Stage 2: regress ${yName} on X̂ — U's influence is no longer in X̂`,
-      `fit_iv2 <- glmmTMB(${yName} ~ ${xName}_hat, data = dat, family = ${glmmFamily})`,
-      'summary(fit_iv2)',
-      '# WARNING: Standard errors from stage 2 are too small (2SLS problem).',
-      '# For correct SEs: use ivreg() or bootstrap.',
-      `iv_effect <- fixef(fit_iv2)$cond["${xName}_hat"]`,
-      `cat("IV estimator (2SLS) for ${xName}→${yName}: ", iv_effect, "\\n")`,
-      ...(glmmFamily !== 'gaussian()' ? [
-        '',
-        '# ⚠ Y is not normally distributed: plugging X-hat into a GLM with a nonlinear link ("plug-in", 2SPS)',
-        '#   is in general NOT consistent. With a logit link the coefficient is typically attenuated clearly',
-        '#   (simulation: true 0.8 → plug-in ≈ 0.5). Better: two-stage residual inclusion (2SRI) — X stays in the model,',
-        '#   and the first-stage residual enters as an additional regressor. (Do not confuse with "continue with the residuals":',
-        '#   nothing is replaced here, the residual merely absorbs the endogeneity.) Bootstrap the standard errors.',
-        `dat$${xName}_res <- resid(fit_iv1)`,
-        `fit_iv2_sri <- glmmTMB(${yName} ~ ${xName} + ${xName}_res, data = dat, family = ${glmmFamily})`,
-        `cat("IV estimator (2SRI) for ${xName}→${yName}: ", fixef(fit_iv2_sri)$cond["${expCoef(xName)}"], "\\n")`,
-      ] : []),
-      '',
-      '# For comparison: naive estimator (biased due to U)',
-      `fit_naive_freq <- glmmTMB(${yName} ~ ${xName}, data = dat, family = ${glmmFamily})`,
-      `cat("Naive estimator (biased): ", fixef(fit_naive_freq)$cond["${expCoef(xName)}"], "\\n")`,
-    ]);
+    baseCode = baseCode.concat(tmbIVLines(instruments, glmmFamily));
   }
 
   if (needsLatentWorkaround && frontDoorMediators.length > 0) {
