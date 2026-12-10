@@ -416,6 +416,23 @@ canvas {
 .path-backdoor { background: var(--danger); color: #fff; }
 .path-causal { background: var(--ink2); color: var(--paper); }
 
+/* PFAD-TABELLE (Alle Pfade) */
+.paths-table { width: 100%; border-collapse: collapse; font-family: 'DM Mono', monospace; font-size: .75rem; }
+.paths-table th { text-align: left; font-weight: 600; font-size: .66rem; text-transform: uppercase; letter-spacing: .05em; color: var(--ink3); padding: .3rem .5rem; border-bottom: 2px solid var(--border); }
+.paths-table td { padding: .32rem .5rem; border-bottom: 1px solid var(--border); vertical-align: top; color: var(--ink); }
+.paths-table td.pt-type, .paths-table td.pt-status { white-space: nowrap; font-weight: 600; }
+.paths-table .pt-bd { color: var(--danger); }
+.paths-table .pt-causal { color: var(--ink2); }
+.paths-table .pt-other { color: var(--ink3); }
+.paths-table .pt-open { color: var(--ink); }
+.paths-table .pt-blocked { color: var(--ink3); font-weight: 400; }
+.paths-table .pt-note { color: var(--ink3); font-size: .68rem; }
+.btn:disabled { opacity: .4; cursor: default; }
+
+/* SCHRITT-ÜBERSCHRIFTEN */
+.step-head { display: flex; align-items: center; gap: .6rem; font-family: 'DM Mono', monospace; font-size: 1rem; font-weight: 700; color: var(--ink); letter-spacing: .01em; }
+.step-num { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; border-radius: 50%; background: var(--a5); color: var(--paper); font-size: .9rem; font-weight: 700; flex: none; }
+
 /* ERROR TOAST */
 .toast {
   position: fixed;
@@ -812,7 +829,7 @@ canvas {
 
   <!-- PART A HEADER -->
   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.6rem;flex-wrap:wrap;gap:.5rem;">
-    <div class="section-title" style="margin-bottom:0;border-bottom:none;">Step 1: Build DAG</div>
+    <div class="step-head">Step 1: Build DAG</div>
     <div style="display:flex;gap:.4rem;align-items:center;">
       <select id="exampleSelect" style="font-family:'DM Mono',monospace;font-size:.75rem;
               background:var(--panel);border:1px solid var(--border);color:var(--ink);
@@ -898,6 +915,8 @@ canvas {
           <div class="canvas-header-left">
             <span style="font-family:'DM Mono',monospace;font-size:.75rem;color:var(--ink3);">DAG Canvas</span>
           </div>
+          <button class="btn" id="btnUndo" onclick="dagUndo()" style="font-size:.72rem;" title="Undo the last change to the DAG (Ctrl+Z)" disabled>↶ Undo</button>
+          <button class="btn" id="btnRedo" onclick="dagRedo()" style="font-size:.72rem;" title="Redo the undone change (Ctrl+Shift+Z)" disabled>↷ Redo</button>
           <button class="btn" onclick="snapToGrid()" style="font-size:.72rem;" title="Align all nodes to grid">⊞ Align</button>
           <button class="btn" onclick="arrangeByRole()" style="font-size:.72rem;" title="Arrange nodes by role: X left, Y right, mediators in between, confounders above">⇄ Arrange</button>
           <button class="btn" onclick="exportPNG()" style="font-size:.72rem;" title="Download DAG as PNG">↓ PNG</button>
@@ -916,6 +935,14 @@ canvas {
             </div>
           </div>
         </div>
+    <div id="adjCheckWrap" style="margin:0;padding:.6rem .8rem;background:var(--bg);border-top:1px solid var(--border);border-left:3px solid var(--a6);">
+      <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:.4rem;">
+        <span class="analysis-col-title" style="margin:0;color:var(--a6);">Check your own adjustment set</span>
+        <button class="btn-sm" id="btnAdjCheck" type="button" style="font-family:'DM Mono',monospace;font-size:.78rem;font-weight:700;padding:.3rem .8rem;cursor:pointer;border:2px solid var(--a6);background:transparent;color:var(--a6);border-radius:4px;">Check mode: off</button>
+        <button class="btn-sm" id="btnAdjReset" type="button" style="display:none;font-family:'DM Mono',monospace;font-size:.72rem;padding:.2rem .6rem;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--ink2);border-radius:3px;">Reset</button>
+      </div>
+      <div id="adjCheckBody" style="font-family:'DM Mono',monospace;font-size:.75rem;color:var(--ink2);line-height:1.6;">The DAG shows the adjustment set suggested by the tool (green) once exposure (X) and outcome (Y) are defined. Switch on <strong>check mode</strong> to adjust yourself: the suggestion disappears, and you click nodes to choose what to adjust for. The tool tells you whether your set is valid.</div>
+    </div>
         <div class="canvas-legend">
           <div class="legend-item">
             <div class="legend-dot" style="border-color:var(--ink);background:var(--paper);"></div>
@@ -935,11 +962,15 @@ canvas {
           </div>
           <div class="legend-item">
             <div class="legend-dot" style="border-color:var(--a3);background:rgba(90,138,42,.2);"></div>
-            Adjustment set
+            Adjustment set (tool suggestion)
           </div>
           <div class="legend-item">
             <div class="legend-dot" style="border-color:var(--a5);background:rgba(184,92,0,.2);"></div>
             Collider
+          </div>
+          <div class="legend-item">
+            <span style="width:12px;text-align:center;font:700 .75rem 'DM Mono',monospace;color:var(--ink2);">C</span>
+            Confounder (C): common cause of X and Y
           </div>
           <div class="legend-item">
             <div class="legend-dot" style="border-color:var(--ink3);background:var(--paper);border-style:dashed;"></div>
@@ -947,7 +978,7 @@ canvas {
           </div>
           <div class="legend-item">
             <div class="legend-dot" style="border-color:var(--a6);border-width:3px;background:var(--paper);"></div>
-            Your set (check mode)
+            Your set (check mode, chosen by click)
           </div>
         </div>
       </div>
@@ -1016,17 +1047,10 @@ canvas {
         <ul class="analysis-list" id="allAdjList"></ul>
       </details>
     </div>
-    <div id="adjCheckWrap" style="margin-top:.8rem;padding:.6rem .8rem;background:var(--bg);border:1px solid var(--border);border-left:3px solid var(--a6);border-radius:4px;">
-      <div style="display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;margin-bottom:.4rem;">
-        <span class="analysis-col-title" style="margin:0;color:var(--a6);">Check your own adjustment set</span>
-        <button class="btn-sm" id="btnAdjCheck" type="button" style="font-family:'DM Mono',monospace;font-size:.72rem;padding:.2rem .6rem;cursor:pointer;border:1px solid var(--a6);background:transparent;color:var(--a6);border-radius:3px;">Check mode: off</button>
-        <button class="btn-sm" id="btnAdjReset" type="button" style="display:none;font-family:'DM Mono',monospace;font-size:.72rem;padding:.2rem .6rem;cursor:pointer;border:1px solid var(--border);background:transparent;color:var(--ink2);border-radius:3px;">Reset</button>
-      </div>
-      <div id="adjCheckBody" style="font-family:'DM Mono',monospace;font-size:.75rem;color:var(--ink2);line-height:1.6;">In check mode, click nodes to mark what you want to adjust for (click again to unmark). X and Y cannot be selected. The verdict applies to the effect chosen above.</div>
-    </div>
     <div class="paths-section">
-      <div class="paths-title">All Paths</div>
+      <div class="paths-title" id="allPathsTitle">All Paths</div>
       <div class="path-list" id="allPathsList"></div>
+      <div class="path-list" id="allPathsExtra" style="margin-top:.3rem;"></div>
     </div>
   </div>
 
@@ -2425,12 +2449,13 @@ function drawCanvas() {
 
   // Nodes
   const medSet = (state.exposure && state.outcome) ? mediatorIds() : new Set();
+  const confSet = confounderIds();
   state.nodes.forEach(node => {
     const x = node.x, y = node.y;
     const isExposure = state.exposure === node.id;
     const isOutcome = state.outcome === node.id;
     const isSelected = state.selectedNode === node.id;
-    const isAdjSet = state.highlightAdjSet.has(node.id);
+    const isAdjSet = !state.checkMode && state.highlightAdjSet.has(node.id);   // im Prüfmodus: kein automatischer Vorschlag, nur das eigene Set
     const isCollider = state.highlightColliders.has(node.id);
     const isLatent = !!node.latent;
     const isMediator = medSet.has(node.id);
@@ -2524,6 +2549,11 @@ function drawCanvas() {
       ctx.font = `bold 9px 'DM Mono', monospace`;
       ctx.fillStyle = a7;
       ctx.fillText('M', x + NODE_W - 9, y + 8);
+    }
+    if (confSet.has(node.id) && !isLatent && !isMediator) {
+      ctx.font = `bold 9px 'DM Mono', monospace`;
+      ctx.fillStyle = ink2;
+      ctx.fillText('C', x + NODE_W - 9, y + 8);
     }
   });
 }
@@ -2886,9 +2916,40 @@ function updateOverlay() {
 // ============================================================
 // ANALYSIS
 // ============================================================
+function renderPathsTable() {
+  const ctx = state.pathsCtx, list = document.getElementById('allPathsList'), title = document.getElementById('allPathsTitle');
+  if (!ctx || !list) return;
+  const own = state.checkMode;
+  const Z = own ? [...state.userAdj] : ctx.autoZ;
+  if (title) title.textContent = own
+    ? 'All Paths — with your set {' + (Z.map(id => getNodeName(id)).join(', ') || '∅ (empty)') + '}'
+    : 'All Paths — with the suggested set';
+  if (ctx.allPaths.length === 0) { list.innerHTML = '<div class="empty-note">No path between X and Y.</div>'; return; }
+  const zs = new Set(Z);
+  list.innerHTML = '<table class="paths-table"><thead><tr><th>Path type</th><th>Path</th><th>Status</th></tr></thead><tbody>' + ctx.allPaths.map(path => {
+    // Ein Pfad ist nur „Causal“, wenn JEDE Kante vorwärts zeigt (siehe isFullyDirectedPath).
+    const isCausal = isFullyDirectedPath(path);
+    const isBD = !isCausal && isBackdoorPath(path);
+    const isActive = isPathActive(path, Z);
+    // Im Prüfmodus: durch das eigene Set geöffneter Collider-Pfad kennzeichnen
+    let opened = false;
+    if (own && isActive && !isCausal) {
+      for (let i = 1; i < path.length - 1; i++) {
+        if (isColliderTriple(path[i-1], path[i], path[i+1]) && (zs.has(path[i]) || [...getDescendants(path[i])].some(d => zs.has(d)))) opened = true;
+      }
+    }
+    const pathStr = buildPathString(path);
+    const hasLatent = path.some(id => ctx.latentIds.has(id));
+    const typeCell = isCausal ? '<span class="pt-causal">Causal</span>' : isBD ? '<span class="pt-bd">Backdoor</span>' : '<span class="pt-other">Other path</span>';
+    const statusCell = isActive ? '<span class="pt-open">' + (opened ? 'Open (collider opened by your set)' : 'Open') + '</span>' : '<span class="pt-blocked">Blocked</span>';
+    return `<tr><td class="pt-type">${typeCell}</td><td>${escHtml(pathStr)}${hasLatent ? ' <span class="pt-note">· contains a latent variable</span>' : ''}</td><td class="pt-status">${statusCell}</td></tr>`;
+  }).join('') + '</tbody></table>';
+}
+
 function runAnalysis() {
   if (typeof updateDirectBtn === 'function') updateDirectBtn();   // Schalter-Beschriftung bei jeder Strukturänderung aktuell halten
   state.directResult = null;
+  state.pathsCtx = null;
   state.highlightAdjSet = new Set();
   state.highlightColliders = new Set();
 
@@ -3116,31 +3177,9 @@ function runAnalysis() {
     }
   }
 
-  // All paths
-  const pathsList = document.getElementById('allPathsList');
-  if (allPaths.length === 0) {
-    pathsList.innerHTML = '<div class="empty-note">No path between X and Y.</div>';
-  } else {
-    pathsList.innerHTML = allPaths.map(path => {
-      // A path only earns "Causal" if EVERY edge points forward — not just the first one
-      // (see isFullyDirectedPath doc). A mixed path like X -> M <- Z -> Y previously showed
-      // as "Causal" simply because it doesn't start with an arrow into X.
-      const isCausal = isFullyDirectedPath(path);
-      const isBD = !isCausal && isBackdoorPath(path);
-      const isActive = isPathActive(path, useDirect ? directRes.minimal[0] : (minimal[0] || []));
-      const pathStr = buildPathString(path);
-      const hasLatent = path.some(id => result.latentIds.has(id));
-      let badges = '';
-      if (isCausal) badges += '<span class="path-badge path-causal">Causal</span>';
-      else if (isBD) badges += '<span class="path-badge path-backdoor">Backdoor</span>';
-      else badges += '<span class="path-badge" style="background:var(--ink3);color:#fff;">Other path</span>';
-      if (isActive) badges += '<span class="path-badge path-open">Open</span>';
-      else badges += '<span class="path-badge path-blocked">Blocked</span>';
-      if (hasLatent) badges += '<span class="path-badge" style="background:var(--ink3);color:#fff;">Latent</span>';
-      return `<div class="path-item">${badges}<span>${escHtml(pathStr)}</span></div>`;
-    }).join('');
-  }
-
+  // All paths (Tabelle; im Prüfmodus mit dem eigenen Set)
+  state.pathsCtx = { allPaths, autoZ: useDirect ? directRes.minimal[0] : (minimal[0] || []), latentIds: result.latentIds };
+  renderPathsTable();
   // IV / Front Door summary in panel
   let specialHtml = '';
   if (instruments.length > 0) {
@@ -3189,9 +3228,7 @@ function runAnalysis() {
       identified without measuring a latent confounder. Because the mediators here influence each other or are jointly confounded, ${fdCodeZ ? 'the generated R code (glmmTMB, brms, power) estimates the effect as Σ aᵢ·bᵢ (total effect of ' + xName + ' on Zᵢ times the coefficient of Zᵢ; exact only for normal equations).' : 'the tool generates no estimator code for it (it requires normal mediators and outcome and is only generated if backdoor adjustment is impossible).'}</span>
     </div>`;
   }
-  if (specialHtml) {
-    pathsList.innerHTML += specialHtml;
-  }
+  { const ex = document.getElementById('allPathsExtra'); if (ex) ex.innerHTML = specialHtml || ''; }
 
   // Refresh implications panel if open
   if (document.getElementById('implContent').classList.contains('open')) {
@@ -3291,12 +3328,13 @@ function renderAdjCheck() {
   // drop nodes that no longer exist or became X/Y
   state.userAdj = new Set([...state.userAdj].filter(id => id !== state.exposure && id !== state.outcome && state.nodes.some(n => n.id === id)));
   state.checkOpenEdges = new Set();
+  renderPathsTable();
   btn.textContent = state.checkMode ? 'Check mode: on' : 'Check mode: off';
   btn.style.background = state.checkMode ? 'var(--a6)' : 'transparent';
   btn.style.color = state.checkMode ? 'var(--paper)' : 'var(--a6)';
   reset.style.display = state.checkMode && state.userAdj.size ? 'inline-block' : 'none';
   if (!state.checkMode || !state.exposure || !state.outcome) {
-    body.innerHTML = 'In check mode, click nodes to mark what you want to adjust for (click again to unmark). X and Y cannot be selected. The verdict applies to the effect chosen above.';
+    body.innerHTML = state.checkMode ? 'Check mode on: first define exposure (X) and outcome (Y), then you can click nodes.' : 'The DAG shows the adjustment set suggested by the tool (green) once exposure (X) and outcome (Y) are defined. Switch on <strong>check mode</strong> to adjust yourself: the suggestion disappears, and you click nodes to choose what to adjust for. The tool tells you whether your set is valid.';
     return;
   }
   const eff = getEffectType();
@@ -3304,7 +3342,8 @@ function renderAdjCheck() {
   const xN = escHtml(getNodeName(state.exposure)), yN = escHtml(getNodeName(state.outcome));
   const Z = [...state.userAdj];
   const names = Z.map(id => escHtml(getNodeName(id)));
-  let html = '<div style="margin-bottom:.4rem;">Your set: <strong style="color:var(--ink);">{' + (names.join(', ') || '∅ (empty)') + '}</strong></div>';
+  let html = '<div style="margin-bottom:.4rem;color:var(--ink3);">Check mode on: the tool’s suggestion is hidden. Click nodes to adjust for them (click again to undo). “C” marks confounders (common causes of X and Y): they only count as adjusted once you click them.</div>';
+  html += '<div style="margin-bottom:.4rem;">Your set: <strong style="color:var(--ink);">{' + (names.join(', ') || '∅ (empty)') + '}</strong></div>';
   const r = checkAdjustmentSet(Z, eff);
   if (r.noDirect) {
     html += '<div class="msg-warn">' + 'The direct effect requires an edge {X} → {Y}.'.replace('{X}', xN).replace('{Y}', yN) + '</div>';
@@ -7260,6 +7299,14 @@ const DAG_VARIANT = {
  }
 };
 // Knoten auf gerichteten Pfaden X → … → Y (ohne X und Y) — die Mediatoren, unabhängig von ihren Namen
+function confounderIds() {
+  // Confounder = gemeinsame Ursache von X und Y: Vorfahre von X und Vorfahre von Y auf einem Weg, der nicht über X läuft
+  const X = state.exposure, Y = state.outcome;
+  if (!X || !Y) return new Set();
+  const up = (s0, skip) => { const seen = new Set([s0]), st = [s0]; while (st.length) { const v = st.pop(); state.edges.forEach(e => { if (e.to === v && e.from !== skip && !seen.has(e.from)) { seen.add(e.from); st.push(e.from); } }); } return seen; };
+  const anX = up(X, null), anY = up(Y, X);
+  return new Set(state.nodes.filter(n => n.id !== X && n.id !== Y && anX.has(n.id) && anY.has(n.id)).map(n => n.id));
+}
 function mediatorIds() {
   const X = state.exposure, Y = state.outcome;
   const down = s0 => { const seen = new Set([s0]), st = [s0]; while (st.length) { const v = st.pop(); state.edges.forEach(e => { if (e.from === v && !seen.has(e.to)) { seen.add(e.to); st.push(e.to); } }); } return seen; };
@@ -7438,7 +7485,7 @@ document.getElementById('btnClearCanvas').addEventListener('click', () => {
   updateOverlay();
 });
 
-document.getElementById('btnExample').addEventListener('click', loadExample);
+document.getElementById('btnExample').addEventListener('click', () => loadExample());
 
 document.querySelectorAll('input[name="effectType"]').forEach(r => {
   r.addEventListener('change', runAnalysis);
@@ -8275,6 +8322,63 @@ document.getElementById('dagFileInput').addEventListener('change', (e) => {
   e.target.value = ''; // allow reloading the same filename again later
 });
 
+// ── UNDO / REDO (DAG-Struktur: Knoten, Kanten, Position, X/Y) ─────────────────────────────
+const DAG_HIST = { stack: [], redo: [], depth: 0, restoring: false };
+function dagSnap() { return JSON.stringify({ nodes: state.nodes, edges: state.edges, exposure: state.exposure, outcome: state.outcome }); }
+function histUI() {
+  const u = document.getElementById('btnUndo'), r = document.getElementById('btnRedo');
+  if (u) u.disabled = DAG_HIST.stack.length < 2;
+  if (r) r.disabled = DAG_HIST.redo.length === 0;
+}
+function histCommit() {
+  if (DAG_HIST.restoring || DAG_HIST.depth > 0) return;
+  const s = dagSnap(), st = DAG_HIST.stack;
+  if (st.length && st[st.length - 1] === s) return;
+  st.push(s);
+  if (st.length > 100) st.shift();
+  DAG_HIST.redo = [];
+  histUI();
+}
+function dagRestore(s) {
+  const d = JSON.parse(s);
+  DAG_HIST.restoring = true;
+  try {
+    state.nodes = d.nodes; state.edges = d.edges; state.exposure = d.exposure; state.outcome = d.outcome;
+    state.selectedNode = null; state.highlightedNode = null; state.selectedEdge = null; state.dragging = null;
+    document.getElementById('btnDeleteEdge').style.display = 'none';
+    renderSidebar(); runAnalysis(); drawCanvas(); updatePartB(); updateOverlay();
+  } finally { DAG_HIST.restoring = false; }
+  histUI();
+}
+function dagUndo() {
+  const st = DAG_HIST.stack;
+  if (st.length < 2) return;
+  DAG_HIST.redo.push(st.pop());
+  dagRestore(st[st.length - 1]);
+}
+function dagRedo() {
+  if (!DAG_HIST.redo.length) return;
+  const s = DAG_HIST.redo.pop();
+  DAG_HIST.stack.push(s);
+  dagRestore(s);
+}
+// Jede Änderung der Struktur ruft renderSidebar()/runAnalysis() auf; zusammengesetzte Aktionen (Beispiel laden, Anordnen …) zählen als ein Schritt.
+['renderSidebar', 'runAnalysis'].forEach(n => { const o = window[n]; window[n] = function () { const r = o.apply(this, arguments); histCommit(); return r; }; });
+['loadExample', 'arrangeByRole', 'snapToGrid', 'addNode', 'removeNode', 'commitRenameNode', 'addEdge', 'removeSelectedEdge', 'setExposure', 'setOutcome'].forEach(n => {
+  const o = window[n];
+  window[n] = function () { DAG_HIST.depth++; try { return o.apply(this, arguments); } finally { DAG_HIST.depth--; if (!DAG_HIST.depth) histCommit(); } };
+});
+canvas.addEventListener('mouseup', () => histCommit());   // Verschieben eines Knotens
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const t = e.target, tag = t && t.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) { e.preventDefault(); dagUndo(); }
+  else if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); dagRedo(); }
+});
+histCommit();
+
 // ── FLOATING HELP PANEL ───────────────────────────────────────────
 const GB_HELP_HTML = `
   <div class="gb-hp-sect">What can I do here?</div>
@@ -8287,6 +8391,7 @@ const GB_HELP_HTML = `
     <li><strong>Outcome Y</strong> <span style="color:var(--a4)">(purple)</span>: your dependent variable</li>
     <li><strong>Mediator M</strong> <span style="color:var(--a7)">(gold)</span>: lies on a directed path from X to Y</li>
     <li><strong>Latent U</strong> (grey, dashed): unmeasurable confounders — blocks <a class="glo-link" href="Glossar.html#gl-backdoor" target="_blank" title="The backdoor criterion is a sufficient condition for identifying the causal effect of X on Y by adjusting for a measured set of variables Z.">backdoor</a> adjustment, but may enable <a class="glo-link" href="Glossar.html#gl-iv" target="_blank" title="An instrumental variable Z correlates with the treatment D, influences Y only through D, and is independent of unmeasured confounders.">IV</a> or <a class="glo-link" href="Glossar.html#gl-frontdoor" target="_blank" title="The Frontdoor Criterion enables identification of causal effects via a mediator M when no measured confounders are available.">Front Door</a> analysis</li>
+    <li><strong>↶ Undo / ↷ Redo</strong> (or Ctrl+Z / Ctrl+Shift+Z): steps back through changes to the DAG — adding or deleting nodes and edges, moving them, loading an example, setting X/Y. The numbers in Step 2 are not part of the history.</li>
     <li><strong>Draw edge:</strong> click source node → click target node</li>
     <li><strong>Examples:</strong> load pre-built causal structures (Confounder, Collider, Mediator, IV…) via the dropdown</li>
     <li><strong>↓ DAG / ↑ DAG:</strong> purely for saving your <em>own</em> model so you can load it back into the Golem Builder itself exactly as it was later — handy so you don't have to respecify a more complex DAG every time. Saves the <em>entire</em> state: nodes, edges, β coefficients, moderators, distributions, n/seed, and standardization mode (more than PNG/APA, which only export the drawing). Not a general interchange format — the file isn't compatible with dagitty or other tools, it's meant only for Golem Builder → Golem Builder. Format: JSON. Loading overwrites the current canvas (with a confirmation prompt).</li>
@@ -8376,8 +8481,9 @@ const GB_HELP_HTML = `
   <div class="gb-legend-row"><div class="gb-dot" style="background:var(--a4);border-color:var(--a4)"></div> Y — Outcome / dependent variable</div>
   <div class="gb-legend-row"><div class="gb-dot" style="background:var(--a7);border-color:var(--a7)"></div> M — Mediator (lies on the path from X to Y)</div>
   <div class="gb-legend-row"><div class="gb-dot" style="background:var(--ink3);border-color:var(--ink3)"></div> U — Latent confounder (unmeasurable)</div>
-  <div class="gb-legend-row"><div class="gb-dot" style="background:var(--a3);border-color:var(--a3)"></div> Adjustment set (highlighted by the tool)</div>
+  <div class="gb-legend-row"><div class="gb-dot" style="background:var(--a3);border-color:var(--a3)"></div> Adjustment set (tool suggestion; hidden in check mode)</div>
   <div class="gb-legend-row"><div class="gb-dot" style="background:var(--a5);border-color:var(--a5)"></div> Collider (must not be adjusted for)</div>
+  <div class="gb-legend-row"><div class="gb-dot" style="background:var(--paper);border-color:var(--ink2);"></div> C — Confounder (observed common cause of X and Y; only counts as adjusted once you click it in check mode)</div>
 
   <div class="gb-hp-tip">Tip: Load an <strong>example</strong> from the dropdown first to understand the tool's logic — before building your own DAG.</div>
 
