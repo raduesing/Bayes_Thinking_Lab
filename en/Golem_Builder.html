@@ -841,8 +841,8 @@ canvas {
           <option value="butterfly">Butterfly bias: Exercise → Mood</option>
           <option value="collider_desc">Collider descendant: Training → Performance</option>
           <option value="haunted">Haunted DAG: Grandparents → Children</option>
-          <option value="tworoads">Two roads: Exercise → BloodPress</option>
           <option value="med_outcome_conf">Mediator-outcome confounder: Exercise → BloodPress</option>
+          <option value="tworoads">Two roads: Exercise → BloodPress</option>
           <option value="proxy">Proxy for a latent confounder: Meditation → WellBeing</option>
         </optgroup>
         <optgroup label="More examples">
@@ -5773,7 +5773,7 @@ function loadExample() {
   } else if (scenario === 'med_outcome_conf') {
     // X→M→Y, X→Y, Z→M, Z→Y (X randomisiert: totaler Effekt ohne Adjustment; direkter Effekt braucht M und Z)
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const xId = mk('Exercise', -210, 50), m = mk('Fitness', 0, -20), yId = mk('BloodPress', 210, 50), z = mk('Age', 0, -120);   // Fitness oberhalb der Linie X–Y, damit der direkte Pfeil X → Y sichtbar bleibt
+    const xId = mk('Exercise', -160, -70), m = mk('Fitness', 60, -70), yId = mk('BloodPress', 60, 80), z = mk('Age', 230, 5);   // same layout as the Haunted DAG
     [[xId, m], [m, yId], [xId, yId], [z, m], [z, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Mediator-outcome confounder: the direct effect needs Fitness AND Age', 'ok');
@@ -6369,7 +6369,8 @@ const DAG_INFO = {
   "terms": [
    "confounder",
    "adjset",
-   "backdoor"
+   "backdoor",
+   "ate_att_atu"
   ],
   "tryit": [
    "Expand “all valid sets”: several sets are possible.",
@@ -6419,12 +6420,12 @@ const DAG_INFO = {
   "trap": "Overall, women are admitted less often — but only because they choose the harder fields. Within a field they are even admitted slightly more often. Both statements are true but answer different questions (Simpson’s paradox).",
   "rows": [
    [
-    "Total effect (admission rate)",
-    "−0.40 (≈ −9.5 pp)",
+    "Total effect (logit scale)",
+    "−0.40 (logit; ≈ −9.5 pp)",
     "truth"
    ],
    [
-    "Direct effect given the field (logit)",
+    "Direct effect given the field (logit scale)",
     "+0.25",
     "truth"
    ],
@@ -6457,7 +6458,7 @@ const DAG_INFO = {
  "collider_desc": {
   "title": "Collider descendant: Training → Performance",
   "story": "Does more training improve performance (true: 1.2 points per weekly hour)? Training and performance both decide squad selection, and the squad influences whether there is a sponsorship deal.",
-  "trap": "Squad is a collider. Its <em>descendant</em> Sponsor also carries some of its information: if you look only at sponsored athletes, you open the route partially and the effect gets distorted.",
+  "trap": "Squad is a collider. Its <em>descendant</em> Sponsor also carries some of its information: if you control for Sponsor (or look only at sponsored athletes), you open the route as well: in terms of d-separation it is then open, not “half open”. Only the bias is smaller (0.91 instead of 0.75 when controlling for the collider itself).",
   "rows": [
    [
     "True effect of Training on Performance",
@@ -6528,7 +6529,7 @@ const DAG_INFO = {
   ],
   "steps": [
    "Total effect: no adjustment needed because Exercise is randomized.",
-   "Direct effect: Fitness <em>and</em> Age in the model.",
+   "Direct effect: Fitness <em>and</em> Age in the model. This is the same structure as in the Haunted DAG (Parents ← District → Children): there the common cause of mediator and outcome (District) is not measured, so the direct effect is not identifiable. Here it is measured (Age), and the case can be solved.",
    "The “Effect of interest” switch shows both sets."
   ],
   "terms": [
@@ -6611,9 +6612,9 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "The tool checks the criterion for the whole set {Tar, Nicotine}.",
+   "The starting problem: genotype influences smoking <em>and</em> cell damage but cannot be measured. The route <code>Smoking ← Genotype → CellDamage</code> (backdoor path) stays open, and you cannot adjust for genotype. Front door gets around this via the mediators. The tool checks the criterion for the whole set {Tar, Nicotine}.",
    "Part 1 — the mediators are the outcomes: <code>Tar ~ Smoking</code> → a₁ and <code>Nicotine ~ Smoking</code> → a₂.",
-   "Part 2 — the mediators become the exposure: one joint model <code>CellDamage ~ Tar + Nicotine + Smoking</code> → b₁ (tar) and b₂ (nicotine). Both belong in the same model so that the detour Tar ← Liver → Nicotine → CellDamage is blocked too; smoking blocks the detour via genotype.",
+   "Part 2 — the mediators become the exposure: one joint model <code>CellDamage ~ Tar + Nicotine + Smoking</code> → b₁ (tar) and b₂ (nicotine). The key move: from the point of view of tar and nicotine, <em>smoking</em> is now an observed variable on the backdoor path <code>Tar ← Smoking ← Genotype → CellDamage</code>. Adjusting for smoking blocks that path without needing the unobserved genotype. Tar and nicotine belong in the same model because they are linked through the unobserved liver: with only one of them, the path <code>Tar ← Liver → Nicotine → CellDamage</code> would stay open. With both in the model it is blocked too.",
    "Combine both indirect effects into the total effect: a₁ · b₁ + a₂ · b₂ (= Σ aᵢ·bᵢ, exact only for normal equations). The tool generates glmmTMB, brms and power code; for non-normal mediators it only displays the set."
   ],
   "terms": [
@@ -6661,7 +6662,7 @@ const DAG_INFO = {
   "steps": [
    "Total effect: identified without adjustment.",
    "Direct effect: <strong>not</strong> identifiable — the tool reports “no valid adjustment set” and warns in the code.",
-   "Only additional assumptions or data help here (e.g. an instrument or measuring District)."
+   "Only additional assumptions or data help here (e.g. an instrument or measuring District). If District were measured, the case could be solved, as in the “Mediator-outcome confounder” example."
   ],
   "terms": [
    "collider",
@@ -6717,7 +6718,7 @@ const DAG_INFO = {
   ],
   "tryit": [
    "Check mode: click Club — the second path is opened.",
-   "Then also click Education: the first path is closed and the set is valid again."
+   "Then also click Education: Education closes the first path and, at the same time, the second path that Club had opened (Exercise ← Motivation → Club ← Education → BloodPress). That is exactly why the set is valid again."
   ],
   "ref": "McElreath (2020), Ch. 6.4.2, p. 186"
  },
@@ -6961,7 +6962,7 @@ const DAG_TERMS = {
  ],
  "collider_desc": [
   "Collider descendant",
-  "A variable influenced by the collider. It carries part of the collider’s information — controlling for it opens the route partially."
+  "A variable influenced by the collider. It carries part of the collider’s information — controlling for it opens the route as well (d-separation: open or closed, nothing in between). The resulting bias is usually smaller than when controlling for the collider itself."
  ],
  "mediator": [
   "Mediator",
@@ -6982,6 +6983,10 @@ const DAG_TERMS = {
  "totaldirect": [
   "Total vs. direct effect",
   "Total = everything X does to Y (including via mediators). Direct = only the part without a detour through mediators."
+ ],
+ "ate_att_atu": [
+  "ATE, ATT, ATU",
+  "<a class='glo-link' href='Glossar.html#gl-ate' target='_blank' title='The ATE is the average causal effect of a treatment across all units of the target population: E[Y¹ − Y⁰].' style='color:inherit'>ATE</a> = average effect in the whole population. <a class='glo-link' href='Glossar.html#gl-att' target='_blank' title='The ATT is the average causal effect among the units that actually received the treatment: E[Y¹ − Y⁰ | D = 1].' style='color:inherit'>ATT</a> = average effect among those who actually have the exposure (here: households with a net). <a class='glo-link' href='Glossar.html#gl-atu' target='_blank' title='The ATU (also ATC) is the average causal effect among the units that did not receive the treatment: E[Y¹ − Y⁰ | D = 0].' style='color:inherit'>ATU</a> = average effect among those who do not (households without a net). They differ when the effect is not the same for everyone and the groups differ in the effect modifiers (here health)."
  ],
  "instrument": [
   "Instrument",

@@ -841,8 +841,8 @@ canvas {
           <option value="butterfly">Butterfly Bias: Sport → Stimmung</option>
           <option value="collider_desc">Collider-Nachkomme: Training → Leistung</option>
           <option value="haunted">Haunted DAG: Grosseltern → Kinder</option>
-          <option value="tworoads">Two roads: Bewegung → Blutdruck</option>
           <option value="med_outcome_conf">Mediator-Outcome-Confounder: Bewegung → Blutdruck</option>
+          <option value="tworoads">Two roads: Bewegung → Blutdruck</option>
           <option value="proxy">Proxy für latenten Confounder: Meditation → Befinden</option>
         </optgroup>
         <optgroup label="Weitere Beispiele">
@@ -5783,7 +5783,7 @@ function loadExample() {
   } else if (scenario === 'med_outcome_conf') {
     // X→M→Y, X→Y, Z→M, Z→Y (X randomisiert: totaler Effekt ohne Adjustment; direkter Effekt braucht M und Z)
     const mk = (name, dx, dy, latent) => { const id = uuid(); state.nodes.push({ id, name, x: cx + dx - NODE_W/2, y: cy + dy, latent: !!latent }); return id; };
-    const xId = mk('Bewegung', -210, 50), m = mk('Fitness', 0, -20), yId = mk('Blutdruck', 210, 50), z = mk('Alter', 0, -120);   // Fitness oberhalb der Linie X–Y, damit der direkte Pfeil X → Y sichtbar bleibt
+    const xId = mk('Bewegung', -160, -70), m = mk('Fitness', 60, -70), yId = mk('Blutdruck', 60, 80), z = mk('Alter', 230, 5);   // gleiche Anordnung wie beim Haunted DAG
     [[xId, m], [m, yId], [xId, yId], [z, m], [z, yId]].forEach(([a, b]) => state.edges.push({ id: edgeUuid(), from: a, to: b }));
     state.exposure = xId; state.outcome = yId;
     showToast('Mediator-Outcome-Confounder: direkter Effekt braucht Fitness UND Alter', 'ok');
@@ -6379,7 +6379,8 @@ const DAG_INFO = {
   "terms": [
    "confounder",
    "adjset",
-   "backdoor"
+   "backdoor",
+   "ate_att_atu"
   ],
   "tryit": [
    "„Alle gültigen Sets“ aufklappen: mehrere Sets sind möglich.",
@@ -6429,12 +6430,12 @@ const DAG_INFO = {
   "trap": "Insgesamt werden Frauen seltener zugelassen — aber nur, weil sie die härteren Fächer wählen. Innerhalb eines Fachs werden sie sogar etwas häufiger zugelassen. Beide Aussagen stimmen, beantworten aber verschiedene Fragen (Simpson-Paradox).",
   "rows": [
    [
-    "Totaler Effekt (Zulassungsquote)",
-    "−0,40 (≈ −9,5 %-Punkte)",
+    "Totaler Effekt (Logit-Skala)",
+    "−0,40 (Logit; ≈ −9,5 %-Punkte)",
     "truth"
    ],
    [
-    "Direkter Effekt gegeben das Fach (Logit)",
+    "Direkter Effekt gegeben das Fach (Logit-Skala)",
     "+0,25",
     "truth"
    ],
@@ -6467,7 +6468,7 @@ const DAG_INFO = {
  "collider_desc": {
   "title": "Collider-Nachkomme: Training → Leistung",
   "story": "Verbessert mehr Training die Leistung (wahr: 1,2 Punkte je Wochenstunde)? Training und Leistung entscheiden beide über die Kadernominierung, und der Kader beeinflusst, ob es einen Sponsorenvertrag gibt.",
-  "trap": "Kader ist ein Collider. Auch sein <em>Nachkomme</em> Sponsor trägt etwas von seiner Information: Schaust du nur auf gesponserte Athleten, öffnest du den Weg teilweise, und der Effekt wird verzerrt.",
+  "trap": "Kader ist ein Collider. Auch sein <em>Nachkomme</em> Sponsor trägt etwas von seiner Information: Kontrollierst du Sponsor (oder schaust nur auf gesponserte Athleten), öffnest du den Weg ebenfalls: Im Sinne der d-Separation ist er dann offen, nicht „halb offen“. Nur die Verzerrung fällt kleiner aus (0,91 statt 0,75 bei Kontrolle des Colliders selbst).",
   "rows": [
    [
     "Wahrer Effekt von Training auf Leistung",
@@ -6538,7 +6539,7 @@ const DAG_INFO = {
   ],
   "steps": [
    "Gesamteffekt: kein Adjustment nötig, weil Bewegung randomisiert ist.",
-   "Direkter Effekt: Fitness <em>und</em> Alter ins Modell.",
+   "Direkter Effekt: Fitness <em>und</em> Alter ins Modell. Das ist dieselbe Struktur wie beim Haunted DAG (Eltern ← Viertel → Kinder): Dort ist die gemeinsame Ursache von Mediator und Outcome (Viertel) nicht gemessen, deshalb ist der direkte Effekt nicht identifizierbar. Hier ist sie gemessen (Alter), und der Fall lässt sich lösen.",
    "Der Schalter „Effekt von Interesse“ zeigt beide Sets."
   ],
   "terms": [
@@ -6621,9 +6622,9 @@ const DAG_INFO = {
    ]
   ],
   "steps": [
-   "Das Tool prüft das Kriterium für die ganze Menge {Teer, Nikotin}.",
+   "Das Ausgangsproblem: Der Genotyp beeinflusst Rauchen <em>und</em> Zellschaden, ist aber nicht messbar. Der Weg <code>Rauchen ← Genotyp → Zellschaden</code> (Backdoor-Pfad) bleibt offen, und für den Genotyp lässt sich nicht adjustieren. Front Door umgeht das über die Mediatoren. Das Tool prüft das Kriterium für die ganze Menge {Teer, Nikotin}.",
    "Teil 1 — die Mediatoren sind die Outcomes: <code>Teer ~ Rauchen</code> → a₁ und <code>Nikotin ~ Rauchen</code> → a₂.",
-   "Teil 2 — die Mediatoren werden zur Exposition: ein gemeinsames Modell <code>Zellschaden ~ Teer + Nikotin + Rauchen</code> → b₁ (Teer) und b₂ (Nikotin). Beide gehören in dasselbe Modell, damit auch der Umweg Teer ← Leber → Nikotin → Zellschaden blockiert ist; Rauchen blockiert den Umweg über den Genotyp.",
+   "Teil 2 — die Mediatoren werden zur Exposition: ein gemeinsames Modell <code>Zellschaden ~ Teer + Nikotin + Rauchen</code> → b₁ (Teer) und b₂ (Nikotin). Der Dreh: Aus Sicht von Teer und Nikotin ist <em>Rauchen</em> jetzt eine beobachtete Variable auf dem Backdoor-Pfad <code>Teer ← Rauchen ← Genotyp → Zellschaden</code>. Wer für Rauchen adjustiert, blockiert diesen Pfad, ohne den unbeobachteten Genotyp zu brauchen. Teer und Nikotin gehören in dasselbe Modell, weil sie über die unbeobachtete Leber zusammenhängen: Nähme man nur einen auf, bliebe der Pfad <code>Teer ← Leber → Nikotin → Zellschaden</code> offen. Mit beiden im Modell ist auch dieser blockiert.",
    "Beide indirekten Effekte zum Gesamteffekt zusammensetzen: a₁ · b₁ + a₂ · b₂ (= Σ aᵢ·bᵢ, nur bei normalverteilten Gleichungen exakt). Das Tool erzeugt glmmTMB-, brms- und Power-Code; bei nicht normalverteilten Mediatoren wird nur angezeigt."
   ],
   "terms": [
@@ -6671,7 +6672,7 @@ const DAG_INFO = {
   "steps": [
    "Gesamteffekt: ohne Adjustierung identifizierbar.",
    "Direkter Effekt: <strong>nicht</strong> identifizierbar — das Tool meldet „kein valides Adjustierungsset“ und warnt im Code.",
-   "Hier helfen nur zusätzliche Annahmen oder Daten (z. B. ein Instrument oder Messung des Viertels)."
+   "Hier helfen nur zusätzliche Annahmen oder Daten (z. B. ein Instrument oder Messung des Viertels). Wäre das Viertel gemessen, ließe sich der Fall lösen, wie im Beispiel „Mediator-Outcome-Confounder“."
   ],
   "terms": [
    "collider",
@@ -6727,7 +6728,7 @@ const DAG_INFO = {
   ],
   "tryit": [
    "Prüfmodus: Club anklicken — der zweite Pfad wird geöffnet.",
-   "Dann zusätzlich Bildung anklicken: der erste Pfad wird geschlossen, das Set ist wieder gültig."
+   "Dann zusätzlich Bildung anklicken: Bildung schließt den ersten Pfad und zugleich den zuvor durch Club geöffneten zweiten Pfad (Bewegung ← Motivation → Club ← Bildung → Blutdruck). Genau deshalb ist das Set wieder gültig."
   ],
   "ref": "McElreath (2020), Kap. 6.4.2, S. 186"
  },
@@ -6971,7 +6972,7 @@ const DAG_TERMS = {
  ],
  "collider_desc": [
   "Nachkomme eines Colliders",
-  "Eine Variable, die vom Collider beeinflusst wird. Sie trägt einen Teil seiner Information — ihre Kontrolle öffnet den Weg teilweise."
+  "Eine Variable, die vom Collider beeinflusst wird. Sie trägt einen Teil seiner Information — ihre Kontrolle öffnet den Weg ebenfalls (d-Separation: offen oder geschlossen, nichts dazwischen). Die entstehende Verzerrung fällt aber meist kleiner aus als bei Kontrolle des Colliders selbst."
  ],
  "mediator": [
   "Mediator",
@@ -6992,6 +6993,10 @@ const DAG_TERMS = {
  "totaldirect": [
   "Totaler vs. direkter Effekt",
   "Total = alles, was X auf Y bewirkt (auch über Mediatoren). Direkt = nur der Teil ohne Umweg über Mediatoren."
+ ],
+ "ate_att_atu": [
+  "ATE, ATT, ATU",
+  "<a class='glo-link' href='Glossar.html#gl-ate' target='_blank' title='Der ATE ist der durchschnittliche kausale Effekt einer Behandlung über alle Einheiten der Zielpopulation: E[Y¹ − Y⁰].' style='color:inherit'>ATE</a> = durchschnittlicher Effekt in der ganzen Population. <a class='glo-link' href='Glossar.html#gl-att' target='_blank' title='Der ATT ist der durchschnittliche kausale Effekt bei den Einheiten, die die Behandlung tatsächlich erhalten haben: E[Y¹ − Y⁰ | D = 1].' style='color:inherit'>ATT</a> = durchschnittlicher Effekt bei denen, die die Exposition tatsächlich haben (hier: Haushalte mit Netz). <a class='glo-link' href='Glossar.html#gl-atu' target='_blank' title='Der ATU (auch ATC) ist der durchschnittliche kausale Effekt bei den Einheiten, die die Behandlung nicht erhalten haben: E[Y¹ − Y⁰ | D = 0].' style='color:inherit'>ATU</a> = durchschnittlicher Effekt bei denen, die sie nicht haben (Haushalte ohne Netz). Die drei unterscheiden sich, wenn der Effekt nicht für alle gleich ist und sich die Gruppen in den Effektmodifikatoren (hier Gesundheit) unterscheiden."
  ],
  "instrument": [
   "Instrument",
